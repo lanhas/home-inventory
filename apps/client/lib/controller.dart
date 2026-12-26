@@ -1,0 +1,256 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import 'data/store.dart';
+import 'sync.dart' as api;
+import 'sync_loop.dart';
+
+abstract class HomeController extends ChangeNotifier {
+  List<Item> get items;
+  String get status;
+  bool get paired;
+  bool get busy;
+  bool get online;
+  String? get address;
+  Future<void> add({
+    required String name,
+    required String category,
+    required String subcategory,
+    required String location,
+    required List<String> tags,
+    required String purchasedOn,
+    String? photoPath,
+  });
+  Future<void> pair(String code);
+  Future<void> sync();
+}
+
+class LocalHome extends HomeController with WidgetsBindingObserver {
+  static const _key = 'home_inventory_binding_v1';
+  final ItemStore store;
+  final FlutterSecureStorage _secrets;
+  final api.HouseholdSync _sync;
+  api.Binding? _binding;
+  late final _loop = SyncLoop(_pass);
+  bool _disposed = false;
+  @override
+  bool busy = false;
+  @override
+  bool online = false;
+  @override
+  String? get address => _binding?.target.url.toString();
+  @override
+  bool get paired => _binding != null;
+  @override
+  List<Item> items;
+  String _message = '尚未配对';
+  @override
+  String get status {
+    final n = items.where((i) => i.pending).length;
+    final text = busy ? '正在连接' : _message;
+    return n == 0 ? text : '$text · $n 待同步';
+  }
+
+  LocalHome(this.store, this._secrets)
+    : _sync = api.HouseholdSync(store),
+      items = store.list();
+
+  static Future<LocalHome> open() async {
+    final support = await getApplicationSupportDirectory();
+    final store = await ItemStore.open(
+      Directory(p.join(support.path, 'household-v1')),
+    );
+    final home = LocalHome(
+      store,
+      const FlutterSecureStorage(
+        mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+      ),
+    );
+    await home.start();
+    return home;
+  }
+
+  Future<void> start() async {
+    WidgetsBinding.instance.addObserver(this);
+    try {
+      final raw = await _secrets.read(key: _key);
+      if (raw != null) _binding = api.Binding.decode(raw);
+    } catch (_) {
+      _message = '无法读取系统凭证，请检查权限';
+    }
+    if (paired) unawaited(sync());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && paired) {
+      unawaited(_loop.resume());
+    }
+    if (Platform.isIOS && state != AppLifecycleState.resumed) _loop.pause();
+  }
+
+  @override
+  void dispose() {
+    _loop.close();
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    if (!busy) unawaited(store.close());
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  // A picker may still return HEIC. Use the Apple platform decoder in that
+  // case and store the resulting PNG so Windows needs no external codec.
+  Future<String?> _portable(String? source) async {
+    if (source == null || !Platform.isIOS) return source;
+    final file = File(source);
+    if (await file.length() > 20 * 1024 * 1024) {
+      throw const FormatException('照片不能超过 20 MiB');
+    }
+    final bytes = await file.readAsBytes();
+    if (imageContentType(bytes) != 'image/heic') return source;
+    final codec = await ui.instantiateImageCodec(
+      bytes,
+      targetWidth: 1800,
+      allowUpscaling: false,
+    );
+    try {
+      final frame = await codec.getNextFrame();
+      try {
+        final png = await frame.image.toByteData(
+          format: ui.ImageByteFormat.png,
+        );
+        if (png == null) throw const FormatException('照片转换失败，请选择 JPEG');
+        final tmp = await getTemporaryDirectory();
+        final name = 'home-${DateTime.now().microsecondsSinceEpoch}.png';
+        return (await File(
+          p.join(tmp.path, name),
+        ).writeAsBytes(png.buffer.asUint8List(), flush: true)).path;
+      } finally {
+        frame.image.dispose();
+      }
+    } finally {
+      codec.dispose();
+    }
+  }
+
+  @override
+  Future<void> add({
+    required String name,
+    required String category,
+    required String subcategory,
+    required String location,
+    required List<String> tags,
+    required String purchasedOn,
+    String? photoPath,
+  }) async {
+    final portable = await _portable(photoPath);
+    try {
+      await store.add(
+        name: name,
+        category: category,
+        subcategory: subcategory,
+        location: location,
+        tags: tags,
+        purchasedOn: purchasedOn,
+        photoPath: portable,
+      );
+    } on FileSystemException {
+      throw const FormatException('照片保存失败，请检查可用空间后重试');
+    } finally {
+      if (portable != null && portable != photoPath) {
+        try {
+          await File(portable).delete();
+        } on FileSystemException {
+          /* Temporary file. */
+        }
+      }
+    }
+    items = store.list();
+    _changed();
+    unawaited(sync());
+  }
+
+  String _explain(Object e) {
+    if (e is api.SyncFailure) return e.message;
+    if (e is HandshakeException) return '无法验证主机身份，请核对配对码和日期';
+    if (e is SocketException || e is TimeoutException || e is HttpException) {
+      return '主机离线或网络不可达';
+    }
+    if (e is StateError) return e.message.toString();
+    if (e is FormatException) return e.message;
+    if (e is FileSystemException) return '本机写入失败，请检查存储空间';
+    return '暂时无法同步，本机记录已保留';
+  }
+
+  @override
+  Future<void> pair(String code) async {
+    if (busy) throw const api.SyncFailure('正在同步，请稍后再试');
+    busy = true;
+    _loop.pause();
+    _changed();
+    try {
+      final result = await _sync.pair(
+        code,
+        Platform.operatingSystem,
+        existing: _binding,
+      );
+      try {
+        await _secrets.write(key: _key, value: result.encode());
+      } catch (_) {
+        throw const api.SyncFailure('系统凭证保存失败。请检查权限后重新生成配对码');
+      }
+      _binding = result;
+    } catch (e) {
+      _message = _explain(e);
+      online = false;
+      throw api.SyncFailure(_message);
+    } finally {
+      _finish();
+      if (paired && !_disposed) await _loop.resume();
+    }
+  }
+
+  void _finish() {
+    busy = false;
+    if (_disposed) {
+      unawaited(store.close());
+      return;
+    }
+    items = store.list();
+    _changed();
+  }
+
+  @override
+  Future<void> sync() async {
+    if (_disposed || !paired) return;
+    await _loop.request();
+  }
+
+  Future<bool> _pass() async {
+    if (_disposed || !paired || busy) return false;
+    busy = true;
+    _changed();
+    try {
+      await _sync.run(_binding!);
+      _message = '已同步';
+      online = true;
+      return true;
+    } catch (e) {
+      online = false;
+      _message = _explain(e);
+      return false;
+    } finally {
+      _finish();
+    }
+  }
+}

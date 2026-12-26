@@ -1,0 +1,303 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+import 'data/store.dart';
+
+typedef Json = Map<String, dynamic>;
+
+class SyncFailure implements Exception {
+  final String message;
+  final int? httpStatus;
+  const SyncFailure(this.message, [this.httpStatus]);
+  @override
+  String toString() => message;
+}
+
+String _requiredText(Json obj, String field) {
+  final v = obj[field];
+  if (v is! String || v.isEmpty) throw const SyncFailure('主机信息不完整');
+  return v;
+}
+
+class Target {
+  final Uri url;
+  final String pin;
+  final String family;
+  Target._(this.url, this.pin, this.family);
+  factory Target.parse(Json data) {
+    final url = Uri.parse(_requiredText(data, 'url'));
+    final pin = _requiredText(data, 'pin');
+    if (url.scheme != 'https' ||
+        !url.hasAuthority ||
+        url.host.isEmpty ||
+        url.userInfo.isNotEmpty ||
+        url.hasFragment ||
+        url.hasQuery ||
+        (url.path.isNotEmpty && url.path != '/') ||
+        url.port <= 0 ||
+        url.port > 65535 ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(pin)) {
+      throw const SyncFailure('家庭主机地址或指纹格式错误');
+    }
+    return Target._(url, pin, _requiredText(data, 'family_id'));
+  }
+}
+
+class Binding {
+  final Target target;
+  final String device;
+  final String token;
+  const Binding(this.target, this.device, this.token);
+  factory Binding.decode(String json) {
+    final data = jsonDecode(json) as Json;
+    return Binding(
+      Target.parse(data),
+      _requiredText(data, 'device_id'),
+      _requiredText(data, 'token'),
+    );
+  }
+  String encode() => jsonEncode({
+    'url': target.url.toString(),
+    'pin': target.pin,
+    'family_id': target.family,
+    'device_id': device,
+    'token': token,
+  });
+}
+
+// All credentials go only to the endpoint whose exact certificate was supplied
+// out-of-band. Do not inherit proxy settings, public roots or HTTP redirects.
+class _Channel {
+  final Target target;
+  final String? token;
+  final HttpClient client =
+      HttpClient(context: SecurityContext(withTrustedRoots: false))
+        ..connectionTimeout = const Duration(seconds: 5)
+        ..idleTimeout = const Duration(seconds: 12)
+        ..findProxy = (_) => 'DIRECT';
+  _Channel(this.target, [this.token]) {
+    client.badCertificateCallback = (cert, host, port) {
+      final now = DateTime.now();
+      return host == target.url.host &&
+          port == target.url.port &&
+          now.isAfter(cert.startValidity) &&
+          now.isBefore(cert.endValidity) &&
+          sha256.convert(cert.der).toString() == target.pin;
+    };
+  }
+  void close() => client.close(force: true);
+
+  Future<Uint8List> call(
+    String method,
+    String path, {
+    List<int>? body,
+    String? mime,
+  }) async {
+    final request = await client
+        .openUrl(method, target.url.resolve(path))
+        .timeout(const Duration(seconds: 8));
+    request.followRedirects = false;
+    if (token != null) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    }
+    if (body != null) {
+      request.headers.set(
+        HttpHeaders.contentTypeHeader,
+        mime ?? 'application/json',
+      );
+      request.contentLength = body.length;
+      request.add(body);
+    }
+    final response = await request.close().timeout(
+      Duration(seconds: mime == null ? 15 : 90),
+    );
+    final ok = response.statusCode >= 200 && response.statusCode < 300;
+    final max = ok && path.startsWith('/v1/media/')
+        ? 20 * 1024 * 1024
+        : 8 * 1024 * 1024;
+    final value = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(const Duration(seconds: 25))) {
+      if (value.length + chunk.length > max) {
+        throw const SyncFailure('主机返回的数据过大');
+      }
+      value.add(chunk);
+    }
+    if (!ok) {
+      final message = switch (response.statusCode) {
+        401 => token == null ? '邀请码已失效或已使用，请在主机重新生成' : '设备授权失效，请在主机核对授权',
+        409 => '主机记录存在冲突，本机内容已保留',
+        413 => '图片过大，请选择 20 MB 以内的照片',
+        400 || 415 => '主机不支持此记录或图片格式',
+        404 => '家庭主机缺少所需资源',
+        _ => '主机请求失败（HTTP ${response.statusCode}）',
+      };
+      throw SyncFailure(message, response.statusCode);
+    }
+    return value.takeBytes();
+  }
+
+  Future<Json> json(String path, [Json? data]) async {
+    final bytes = await call(
+      data == null ? 'GET' : 'POST',
+      path,
+      body: data == null ? null : utf8.encode(jsonEncode(data)),
+    );
+    return jsonDecode(utf8.decode(bytes)) as Json;
+  }
+}
+
+class HouseholdSync {
+  final ItemStore store;
+  HouseholdSync(this.store);
+
+  Future<Binding> pair(String code, String name, {Binding? existing}) async {
+    const bad = SyncFailure('请输入主机生成的完整配对码');
+    final cleaned = code.replaceAll(RegExp(r'\s+'), '');
+    if (!cleaned.startsWith('jia1.') || cleaned.length > 8192) throw bad;
+    final Json info;
+    final Target target;
+    try {
+      info =
+          jsonDecode(
+                utf8.decode(
+                  base64Url.decode(base64Url.normalize(cleaned.substring(5))),
+                ),
+              )
+              as Json;
+      target = Target.parse(info);
+    } catch (_) {
+      throw bad;
+    }
+    if (store.familyId != null && target.family != store.familyId) {
+      throw const SyncFailure('本机已绑定其他家庭，未发送数据');
+    }
+    if (existing != null) {
+      if (existing.target.family != target.family ||
+          existing.target.pin != target.pin) {
+        throw const SyncFailure('主机身份已改变，不能混入其他家庭的数据');
+      }
+      // Changing an address must preserve ownership of unacknowledged writes.
+      final probe = _Channel(target, existing.token);
+      try {
+        final status = await probe.json('/v1/sync/status');
+        if (status['family_id'] != target.family) {
+          throw const SyncFailure('家庭身份不符');
+        }
+        return Binding(target, existing.device, existing.token);
+      } finally {
+        probe.close();
+      }
+    }
+    final channel = _Channel(target);
+    try {
+      final credentials = await channel.json('/v1/pair', {
+        'invite': _requiredText(info, 'invite'),
+        'device_name': name,
+      });
+      if (credentials['family_id'] != target.family) {
+        throw const SyncFailure('家庭身份不匹配');
+      }
+      return Binding(
+        target,
+        _requiredText(credentials, 'device_id'),
+        _requiredText(credentials, 'token'),
+      );
+    } finally {
+      channel.close();
+    }
+  }
+
+  Future<void> run(Binding binding) async {
+    final channel = _Channel(binding.target, binding.token);
+    try {
+      final status = await channel.json('/v1/sync/status');
+      final epoch = _requiredText(status, 'epoch');
+      final family = binding.target.family;
+      if (status['family_id'] != family ||
+          store.familyId != null && store.familyId != family ||
+          store.epoch != null && store.epoch != epoch ||
+          (status['latest_seq'] as int) < store.cursor) {
+        throw const SyncFailure('家庭或主机数据版本改变，请核对备份。本机数据已保留');
+      }
+      store.bind(family, epoch);
+      Object? blocked;
+      // Snapshot the queue. An add during the run schedules a second pass.
+      for (final entry in store.pending()) {
+        try {
+          final item = entry.item;
+          if (item.photoHash.isNotEmpty) {
+            final bytes = await File(
+              store.mediaPath(item.photoHash),
+            ).readAsBytes();
+            if (sha256.convert(bytes).toString() != item.photoHash) {
+              throw const SyncFailure('本机照片校验失败，记录仍在本机');
+            }
+            await channel.call(
+              'PUT',
+              '/v1/media/${item.photoHash}',
+              body: bytes,
+              mime: imageContentType(bytes),
+            );
+          }
+          final receipt = await channel.json('/v1/sync/operations', {
+            'family_id': family,
+            'epoch': epoch,
+            'op_id': entry.opId,
+            'base_rev': 0,
+            'item': item.toJson(),
+          });
+          if (receipt['op_id'] != entry.opId ||
+              receipt['revision'] != 1 ||
+              receipt['seq'] is! int) {
+            throw const SyncFailure('主机没有确认此记录，稍后重试');
+          }
+          store.acknowledge(entry.opId);
+        } on SyncFailure catch (e) {
+          if (e.httpStatus == 401) rethrow;
+          blocked ??= e;
+        } on FileSystemException {
+          blocked ??= const SyncFailure('本机照片读取失败，记录仍在本机');
+        }
+      }
+      while (true) {
+        final previous = store.cursor;
+        final page = await channel.json(
+          '/v1/sync/changes?after=$previous&limit=100',
+        );
+        if (page['family_id'] != family || page['epoch'] != epoch) {
+          throw const SyncFailure('同步时主机数据版本改变');
+        }
+        final changes = (page['changes'] as List).cast<Json>();
+        final next = page['next_seq'] as int;
+        if (page['has_more'] == true && next <= previous) {
+          throw const SyncFailure('主机游标异常');
+        }
+        for (final change in changes) {
+          final hash = (change['item'] as Json)['photo_hash'] as String;
+          if (hash.isEmpty) continue;
+          if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+            throw const SyncFailure('照片标识不正确');
+          }
+          final local = File(store.mediaPath(hash));
+          if (await local.exists() &&
+              (await sha256.bind(local.openRead()).first).toString() == hash) {
+            continue;
+          }
+          await store.saveMedia(
+            hash,
+            await channel.call('GET', '/v1/media/$hash'),
+          );
+        }
+        store.applyPage(changes, next);
+        if (page['has_more'] != true) break;
+      }
+      if (blocked != null) throw blocked;
+    } finally {
+      channel.close();
+    }
+  }
+}
