@@ -6,6 +6,8 @@
 
 Windows 首次安装请完整解压 `jiayou-windows-x64.zip` 到独立的可写目录并运行 `home_inventory.exe`。Mac 使用 `jiayou-macos-arm64.zip`。已有 0.3.0 的桌面端可点「检查更新」。原家庭主机和数据库无需调整。iPhone 可用自己的 Apple 账户从 Mac 签名安装。以后双击 [安装或更新家有.command](packaging/ios/安装或更新家有.command) 检查正式版并覆盖安装，详见 [iPhone 首次设置](docs/ios-handoff.md)。
 
+**物品编辑开发版**　[操作演示、设计取舍与升级顺序](docs/item-editing.md)。这项功能尚未发布到 0.4.0。同步修改需要配套的新版 Windows 家庭主机，首次同步修改前请升级各端。仓库中现有的 0.4.0 安装包仍只支持新增物品。
+
 **库存与搭配**　[核对 Mac 与 Windows 同步、使用衣橱搭配](docs/phase-2.md)　·　[Windows 只读统计脚本](scripts/check_sync.py)
 
 **Mac 与 iPhone**　[Apple Silicon 本机构建、配对与实测记录](docs/macos-handoff.md)　·　[iPhone 预检、签名和真机验收](docs/ios-handoff.md)
