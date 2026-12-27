@@ -278,6 +278,12 @@ test.describe("窄屏 320px", () => {
     await mount(page, { offer: "testflight" });
     await button(page, "新增").click();
     const add = dialog(page, "新增物品");
+    // Keep the form contract used by the isolated iOS RunnerTests.
+    await expect(add.locator("#new-item input[required]")).toBeVisible();
+    await expect(
+      add.locator("#new-item input[list=known-places]"),
+    ).toBeVisible();
+    await expect(button(add, "保存物品")).toHaveAttribute("form", "new-item");
     await add.getByLabel("物品名称").fill("帽子");
     await add
       .getByRole("combobox", { name: "分类", exact: true })

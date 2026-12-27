@@ -309,6 +309,8 @@ export function ItemEditor({
     "id" in initial ? initial : undefined,
   );
   const [reviewing, setReviewing] = useState(false);
+  // The iOS isolated install test drives the add form by its existing ID.
+  const formId = original ? "edit-item" : "new-item";
   const withPhoto = "withPhoto" in initial && initial.withPhoto;
   const latest = original && items.find((i) => i.id === original.id);
   const stale =
@@ -510,7 +512,7 @@ export function ItemEditor({
             )}
             <button
               type="submit"
-              form="item-form"
+              form={formId}
               disabled={!canSave}
               className="primary"
             >
@@ -528,7 +530,7 @@ export function ItemEditor({
       }
     >
       <form
-        id="item-form"
+        id={formId}
         onSubmit={(e) => {
           e.preventDefault();
           void save();

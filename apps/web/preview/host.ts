@@ -37,6 +37,7 @@ const state: Snapshot = {
   items: inventory,
   outfits: [{ id: "winter", name: "冬日通勤", itemIds: ["1", "0", "2"] }],
   platform: "macos",
+  personalInstall: false,
   version: "演示版",
   build: 0,
   online: location.hash !== "#offline",
