@@ -27,8 +27,10 @@ const generated = join(client, "lib/updates/config.dart");
 const mac = "jiayou-macos-arm64.zip";
 const windows = "jiayou-windows-x64.zip";
 const manifest = "jiayou-update.json";
-const archives = [mac, windows];
-const files = [...archives, manifest, manifest + ".sig"];
+const hub = "homehub-windows-x64.zip";
+const hubHash = hub + ".sha256";
+const archives = [mac, windows, hub];
+const files = [...archives, hubHash, manifest, manifest + ".sig"];
 const repository = "lanhas/home-inventory";
 const product = "app.jiayou.homeInventory";
 const workflow = ".github/workflows/client-windows.yml";
@@ -273,6 +275,62 @@ function checkWindows(zip: string, release: Config, web: Buffer | undefined) {
   }
 }
 
+/** The hub is installed by an administrator, separately from the client.
+ * Check the exact scripts and executable before signing the full archive. */
+export function checkHub(folder: string) {
+  const file = join(folder, hub);
+  checkPackage(file);
+  const checksum = readFileSync(join(folder, hubHash), "ascii").trim();
+  ensure(checksum === digest(readFileSync(file)), "Hub ZIP checksum mismatch");
+  const names = text("unzip", "-Z1", file).split(/\r?\n/);
+  ensure(
+    names.length === new Set(names).size &&
+      names.every(
+        (name) =>
+          /^(?:[A-Za-z0-9_.-]+|licenses\/[A-Za-z0-9_.\/-]+)$/.test(name) &&
+          !name.split("/").some((part) => ["", ".", ".."].includes(part)),
+      ),
+    "Unexpected hub archive paths",
+  );
+  function read(name: string) {
+    ensure(names.includes(name), "Missing hub entry: " + name);
+    return execFileSync("unzip", ["-p", file, name], { maxBuffer: maxPackage });
+  }
+  const version = read("VERSION.txt").toString("ascii").trim();
+  ensure(
+    /^\d+\.\d+\.\d+$/.test(version) &&
+      version ===
+        readFileSync(
+          join(root, "apps/hub/cmd/homehub/VERSION.txt"),
+          "ascii",
+        ).trim(),
+    "Unexpected hub version",
+  );
+  const exe = read("homehub.exe");
+  ensure(
+    exe.subarray(0, 2).toString() === "MZ" &&
+      read("SHA256SUMS.txt").toString("ascii").trim() ===
+        digest(exe) + "  homehub.exe",
+    "Unexpected hub executable or checksum",
+  );
+  for (const name of [
+    "upgrade-hub.ps1",
+    "install-hub.ps1",
+    "backup-hub.ps1",
+    "test-hub.ps1",
+    "invite.ps1",
+    "uninstall-hub.ps1",
+    "check-health.py",
+    "README.md",
+  ]) {
+    ensure(
+      read(name).equals(readFileSync(join(root, "packaging/windows", name))),
+      "Stale hub script: " + name,
+    );
+  }
+  return version;
+}
+
 export function checkArchives(folder: string, release: Config) {
   for (const archive of archives) checkPackage(join(folder, archive));
   // v0.3.0 is the pre-TypeScript update baseline. Every newer release must
@@ -283,6 +341,7 @@ export function checkArchives(folder: string, release: Config) {
       : readFileSync(join(client, "assets/jiayou.html"));
   checkMac(join(folder, mac), release, web);
   checkWindows(join(folder, windows), release, web);
+  checkHub(folder);
 }
 
 export function verifySignedFiles(folder: string, release: Config) {
@@ -303,6 +362,7 @@ export function verifySignedFiles(folder: string, release: Config) {
   );
   for (const name of archives) {
     const record: ReleaseAsset = data.assets[name];
+    ensure(record, "Missing signed asset: " + name);
     const file = join(folder, name);
     checkPackage(file);
     const payload = readFileSync(file);
@@ -316,6 +376,7 @@ export function verifySignedFiles(folder: string, release: Config) {
 
 function checkClient(folder: string, release: Config) {
   verifySignedFiles(folder, release);
+  checkHub(folder);
   run("dart", ["run", "tool/check_release.dart", folder], client);
 }
 
@@ -340,6 +401,7 @@ function stage(
       checkPackage(join(dist, name));
       copyFileSync(join(dist, name), join(folder, name));
     }
+    copyFileSync(join(dist, hubHash), join(folder, hubHash));
     checkArchives(folder, release);
     const assets: Record<string, ReleaseAsset> = {};
     for (const name of archives) {
@@ -358,7 +420,7 @@ function stage(
       build,
       notes,
       ios_url: ios_url ?? null,
-      // Only a clean, published main commit may be built by the Mac's private
+      // Only a clean, published main commit may be built by the Mac's signed
       // iPhone installer. Include its identity inside the signed manifest.
       source_commit,
       assets,
@@ -374,7 +436,7 @@ function stage(
   });
 }
 
-function privateMain(): string {
+function publicMain(): string {
   const info = gh<{ visibility: string; nameWithOwner: string }>(
     "repo",
     "view",
@@ -383,8 +445,8 @@ function privateMain(): string {
     "visibility,nameWithOwner",
   );
   ensure(
-    info.visibility === "PRIVATE" && info.nameWithOwner === repository,
-    "Expected private repository",
+    info.visibility === "PUBLIC" && info.nameWithOwner === repository,
+    "Expected the public Jiayou repository",
   );
   const sha = text("git", "rev-parse", "HEAD");
   ensure(
@@ -524,6 +586,20 @@ function verifyRemote(folder: string, release: Config, draft: boolean) {
       data.isPrerelease === false,
     "Incorrect release state",
   );
+  const signed = JSON.parse(readFileSync(join(folder, manifest), "utf8"));
+  ensure(
+    /^[a-f0-9]{40}$/.test(signed.source_commit) &&
+      signed.source_commit === text("git", "rev-parse", "HEAD"),
+    "Signed iPhone source does not match the release commit",
+  );
+  if (!draft) {
+    ensure(
+      text("git", "ls-remote", "--refs", "origin", "refs/tags/" + tag).split(
+        /\s/,
+      )[0] === signed.source_commit,
+      "Published tag differs from the signed commit",
+    );
+  }
   const names = data.assets.map((asset) => asset.name);
   ensure(
     names.length === files.length &&
@@ -556,7 +632,7 @@ function verifyRemote(folder: string, release: Config, draft: boolean) {
     "PASS",
     tag,
     draft ? "draft" : "latest",
-    "all four assets match and verify",
+    "all " + files.length + " release assets match and verify",
   );
 }
 
@@ -591,7 +667,7 @@ function main() {
     verifyRemote(join(dist, tag), release, false);
     return;
   }
-  const head = command === "publish" ? privateMain() : undefined;
+  const head = command === "publish" ? publicMain() : undefined;
   if (head) beforePublish(release);
   if (values["windows-run"]) fetchWindows(values["windows-run"]);
   const notes = readFileSync(join(root, "release", tag + ".md"), "utf8").trim();
@@ -599,7 +675,7 @@ function main() {
   if (!head) return;
   // Fetching the artifacts and preparing packages can take minutes. Repeat the
   // source check before creating any GitHub object.
-  ensure(privateMain() === head, "Source changed while preparing the release");
+  ensure(publicMain() === head, "Source changed while preparing the release");
   run("gh", [
     "release",
     "create",

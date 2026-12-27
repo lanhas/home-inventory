@@ -16,7 +16,7 @@
 4. Mac 显示已同步后退出重开，确认无需再次配对。Windows 客户端要查看共享物品也需独立配对，不能复用 Mac 的邀请码。在正式库录入确实要保留的物品，核对位置和照片。测试断线、重复写入或回滚应另用独立测试库。
 
 ```powershell
-$lan = '192.168.1.140'
+$lan = '192.168.1.50'
 .\packaging\windows\test-hub.ps1 -LanIP $lan
 .\packaging\windows\invite.ps1 -LanIP $lan
 ```
@@ -52,7 +52,7 @@ python3 -B scripts/verify.py
 
 ```sh
 python3 -B scripts/verify_mac_release.py --health-only \
-    --public-cert /path/to/windows-public.crt --lan-ip 192.168.1.140 --lan-port 8443
+    --public-cert /path/to/windows-public.crt --lan-ip 192.168.1.50 --lan-port 8443
 ```
 
 ## 这次的验收结果

@@ -1,14 +1,14 @@
 # 家有 · 家庭物品管理应用
 
-**家有 0.4.0**　｜　[下载桌面发行版](https://github.com/lanhas/home-inventory/releases/latest)　·　[应用内更新与发布步骤](docs/updates.md)
+**家有 0.5.0**　｜　[下载桌面发行版](https://github.com/lanhas/home-inventory/releases/latest)　·　[应用内更新与发布步骤](docs/updates.md)
 
-主应用用 TypeScript 和 React 编写，在 Mac、Windows 和 iPhone 工程中共用。页面和逻辑随安装包离线加载。SQLite、相机、系统凭据、局域网同步和安装更新仍由本机服务处理。[查看 0.4.0 代码结构和构建步骤](docs/typescript.md)。
+主应用用 TypeScript 和 React 编写，在 Mac、Windows 和 iPhone 工程中共用。页面和逻辑随安装包离线加载。SQLite、相机、系统凭据、局域网同步和安装更新仍由本机服务处理。[查看代码结构和构建步骤](docs/typescript.md)。
 
-Windows 首次安装请完整解压 `jiayou-windows-x64.zip` 到独立的可写目录并运行 `home_inventory.exe`。Mac 使用 `jiayou-macos-arm64.zip`。已有 0.3.0 的桌面端可点「检查更新」。原家庭主机和数据库无需调整。iPhone 可用自己的 Apple 账户从 Mac 签名安装。以后双击 [安装或更新家有.command](packaging/ios/安装或更新家有.command) 检查正式版并覆盖安装，详见 [iPhone 首次设置](docs/ios-handoff.md)。
+Windows 首次安装请完整解压 `jiayou-windows-x64.zip` 到独立的可写目录并运行 `home_inventory.exe`。Mac 使用 `jiayou-macos-arm64.zip`。从 0.5.0 起「检查更新」无需 GitHub 令牌。已安装 0.3 或 0.4 且没有可用更新授权时，请从公开 Release 下载一次完整包。iPhone 可用自己的 Apple 账户从 Mac 签名安装。以后双击 [安装或更新家有.command](packaging/ios/安装或更新家有.command) 检查正式版并覆盖安装，详见 [iPhone 首次设置](docs/ios-handoff.md)。
 
-**设置开发版**　[体验设置、配置问答模型、管理设备偏好](docs/settings.md)。电脑从侧栏底部打开设置，手机点右上角齿轮或「更多 → 设置」。偏好和模型配置只在当前设备生效。
+**设置**　[体验设置、配置问答模型、管理设备偏好](docs/settings.md)。电脑从侧栏底部打开设置，手机点右上角齿轮或「更多 → 设置」。偏好和模型配置只在当前设备生效。
 
-**物品编辑开发版**　[操作演示、设计取舍与升级顺序](docs/item-editing.md)。这项功能尚未发布到 0.4.0。同步修改需要配套的新版 Windows 家庭主机，首次同步修改前请升级各端。仓库中现有的 0.4.0 安装包仍只支持新增物品。
+**物品编辑与主机升级**　[修改物品、换位置和核对两端差异](docs/item-editing.md)。**已有家庭请先升级全部客户端，再单独升级 Windows 服务，完成后再编辑原库存。** 使用新版主机包内的 [upgrade-hub.ps1](packaging/windows/upgrade-hub.ps1) 原地升级，保留原数据库、身份和配对。详见 [Windows 升级与验收](docs/windows-handoff.md)。
 
 **库存与搭配**　[核对 Mac 与 Windows 同步、使用衣橱搭配](docs/phase-2.md)　·　[Windows 只读统计脚本](scripts/check_sync.py)
 
@@ -18,7 +18,7 @@ Windows 首次安装请完整解压 `jiayou-windows-x64.zip` 到独立的可写�
 
 [开发版运行与验收](docs/phase-1.md)　·　[Windows x64 家庭主机包](dist/homehub-windows-x64.zip)　·　[TypeScript + React 主应用](apps/web)　·　[本机服务与原生工程](apps/client)　·　[Go 主机源码](apps/hub)
 
-当前支持带图新增、离线保存、配对、自动补传和多设备查阅。「家庭主机」可逐条核对物品和原图。「我的搭配」可从单品开始选衣、保存和编辑。搭配仅保存在本机，单品继续同步。正式应用从空库启动，首页支持本地查找。以下保留设计阶段的样机与完整产品规划，功能进度以开发版验收文档为准。
+当前支持带图新增、修改、换位置、离线保存、配对、自动补传和多设备查阅。「家庭主机」可逐条核对物品和原图。「我的搭配」可从单品开始选衣、保存和编辑。搭配仅保存在本机，单品继续同步。正式应用从空库启动，首页支持本地查找。以下保留设计阶段的样机与完整产品规划，功能进度以开发版验收文档为准。
 
 回家找围巾时，打开应用就能问「我的围巾放哪了？」。想看看自己有哪些衣服时，直接进衣橱翻照片。买完东西顺手拍一张，哪怕家里的台式机正关着，也能先记下来。
 

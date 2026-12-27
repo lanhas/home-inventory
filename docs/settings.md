@@ -34,7 +34,7 @@
 
 - `node --experimental-strip-types scripts/verify.ts --e2e` 从项目根目录启动完整测试。网页用模拟桥检查入口、表单、错误反馈、隐私提示及小屏布局。本机测试用临时 SQLite、模拟凭据、可控时钟与本地 HTTP 服务检查偏好、同步调度和请求内容。
 - Apple Silicon 上执行 `python3 scripts/build_macos.py --smoke` 与 `python3 scripts/verify_mac_release.py`，在专用沙盒写入偏好，进程重开后核对设置、物品和照片。测试不连接正式家庭。
-- 本开发分支也包含[物品编辑](item-editing.md)。正式部署前需按编辑协议的升级步骤处理各端及 Windows 主机。单独改变本机偏好无需重建家庭库。
+- 0.5.0 也包含[物品编辑](item-editing.md)。正式部署前需按编辑协议的升级步骤处理各端及 Windows 主机。单独改变本机偏好无需重建家庭库。
 
 ### 2026-12-27 本地结果
 
