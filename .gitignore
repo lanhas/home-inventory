@@ -31,3 +31,6 @@ apps/hub/homehub.exe
 apps/web/playwright-report/
 apps/web/test-results/
 apps/client/assets/jiayou.html
+
+# Generated offline design prototype, reproducible with node prototype/build.mjs
+/家有.html
