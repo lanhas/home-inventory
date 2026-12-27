@@ -2,6 +2,8 @@
 
 **开发版 0.1 · 第一阶段**　｜　iPhone · Mac · Windows
 
+**Mac 与 iPhone**　[Apple Silicon 本机构建、配对与实测记录](docs/macos-handoff.md)　·　[iPhone 预检、签名和真机验收](docs/ios-handoff.md)
+
 **在 Windows 上接手**　从 [建库和验收说明](docs/windows-handoff.md) 开始。Git 提供源码与 Windows x64 主机包，真实家庭数据只存在本机。运行时主库由 `homehub` 初始化，不要导入设计草案 `docs/schema.sql`。
 
 [开发版运行与验收](docs/phase-1.md)　·　[Windows x64 家庭主机包](dist/homehub-windows-x64.zip)　·　[Flutter 客户端源码](apps/client)　·　[Go 主机源码](apps/hub)

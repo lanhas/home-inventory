@@ -154,6 +154,23 @@ class HouseholdSync {
   final ItemStore store;
   HouseholdSync(this.store);
 
+  /// Test the same transport as pairing without reading a device credential,
+  /// sending an invitation or opening the local inventory.
+  static Future<void> checkHealth(Uri endpoint, String pin) async {
+    final target = Target.parse({
+      'url': endpoint.toString(),
+      'pin': pin,
+      'family_id': 'unpaired',
+    });
+    final channel = _Channel(target);
+    try {
+      final result = await channel.json('/v1/health');
+      if (result['ok'] != true) throw const SyncFailure('主机健康检查未通过');
+    } finally {
+      channel.close();
+    }
+  }
+
   Future<Binding> pair(String code, String name, {Binding? existing}) async {
     const bad = SyncFailure('请输入主机生成的完整配对码');
     final cleaned = code.replaceAll(RegExp(r'\s+'), '');

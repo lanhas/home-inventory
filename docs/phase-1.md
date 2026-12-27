@@ -41,7 +41,7 @@ flutter run -d macos
 
 - Windows 端在 Windows 上安装 Visual Studio 的桌面 C++ 构建工具，然后执行 `flutter run -d windows` 或 `flutter build windows --release`。分发整个 Release 目录，需包含插件和 SQLite 动态库。
 - iPhone 端在 Mac 安装完整 Xcode，选择拟用开发团队和唯一 Bundle ID，按插件需要准备 CocoaPods。连接 iPhone 后用 `flutter run -d <设备ID>`。首次使用需允许相机、所选照片和本地网络。无账号签名时可先用 `flutter build ios --no-codesign` 检查编译。真机拍照与后台恢复需单独验收。
-- macOS 端也需要完整 Xcode。命令行工具本身不足以构建原生窗口。平台安装说明见 [Flutter iOS](https://docs.flutter.dev/platform-integration/ios/setup)、[macOS](https://docs.flutter.dev/platform-integration/macos/setup) 和 [Windows](https://docs.flutter.dev/platform-integration/windows/setup)。
+- macOS 的标准 Flutter 构建需要完整 Xcode。Apple Silicon 另有一条已验证的 [命令行工具本地构建路径](macos-handoff.md)。平台安装说明见 [Flutter iOS](https://docs.flutter.dev/platform-integration/ios/setup)、[macOS](https://docs.flutter.dev/platform-integration/macos/setup) 和 [Windows](https://docs.flutter.dev/platform-integration/windows/setup)。
 
 ### 3. 配对和离线验收
 
@@ -69,7 +69,9 @@ flutter run -d macos
 
 **本机验证。** 在具备 Flutter、Go 和 Python 3 的机器从项目根目录运行 `python3 scripts/verify.py`。它会执行 Go 测试、静态检查、编译、Flutter 测试和真实回环同步。`python3 scripts/package_hub.py` 单独生成 Windows x64 服务压缩包。回环测试使用独立临时目录、三个真实 SQLite 副本、Go 子进程和原型的 PNG 样图，测试期间不会读取家庭数据。
 
-## 本次验证记录
+## 第一阶段初始验证记录
+
+下表是最初交付时的状态。后续已完成 [Windows 服务部署](windows-handoff.md#5-正式家庭服务器) 和 [Mac 原生客户端验收](macos-handoff.md)，[iPhone 端仍需完整 Xcode](ios-handoff.md)。
 
 执行环境为 macOS ARM64、Go 1.24.13、Flutter 3.50.4、Dart 3.14.4。Flutter SDK 和 pub 缓存放在本机临时目录，没有修改用户的全局 PATH。以下截图由 Flutter 测试引擎在 390 × 844 逻辑像素下生成，使用本机中文字体，展示空库和重新打开后的本机检索。图片由正式客户端控件绘制，未连接 iPhone。
 
