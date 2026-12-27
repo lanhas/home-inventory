@@ -27,3 +27,7 @@ dist/*
 **/family-data/
 apps/hub/homehub
 apps/hub/homehub.exe
+**/node_modules/
+apps/web/playwright-report/
+apps/web/test-results/
+apps/client/assets/jiayou.html

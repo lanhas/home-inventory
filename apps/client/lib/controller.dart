@@ -11,36 +11,7 @@ import 'data/store.dart';
 import 'sync.dart' as api;
 import 'sync_loop.dart';
 
-abstract class HomeController extends ChangeNotifier {
-  List<Item> get items;
-  List<Outfit> get outfits => const [];
-  void saveOutfit({
-    String? id,
-    required String name,
-    required List<String> itemIds,
-  }) => throw UnsupportedError('无法保存搭配');
-  void deleteOutfit(String id) => throw UnsupportedError('无法移除搭配');
-  Future<api.InventoryAudit> audit() => throw const api.SyncFailure('当前无法核对库存');
-  DateTime? get lastSync => null;
-  String get status;
-  bool get paired;
-  bool get busy;
-  bool get online;
-  String? get address;
-  Future<void> add({
-    required String name,
-    required String category,
-    required String subcategory,
-    required String location,
-    required List<String> tags,
-    required String purchasedOn,
-    String? photoPath,
-  });
-  Future<void> pair(String code);
-  Future<void> sync();
-}
-
-class LocalHome extends HomeController with WidgetsBindingObserver {
+class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
   static const _key = 'home_inventory_binding_v1';
   final ItemStore store;
   final FlutterSecureStorage _secrets;
@@ -48,22 +19,14 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
   api.Binding? _binding;
   late final _loop = SyncLoop(_pass);
   bool _disposed = false;
-  @override
   bool busy = false;
-  @override
   bool online = false;
-  @override
   String? get address => _binding?.target.url.toString();
-  @override
   bool get paired => _binding != null;
-  @override
   List<Item> items;
-  @override
   List<Outfit> outfits;
-  @override
   DateTime? lastSync;
   String _message = '尚未配对';
-  @override
   String get status {
     final n = items.where((i) => i.pending).length;
     final text = busy ? '正在连接' : _message;
@@ -75,7 +38,6 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
       items = store.list(),
       outfits = store.listOutfits();
 
-  @override
   void saveOutfit({
     String? id,
     required String name,
@@ -86,7 +48,6 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
     _changed();
   }
 
-  @override
   void deleteOutfit(String id) {
     store.deleteOutfit(id);
     outfits = store.listOutfits();
@@ -178,7 +139,6 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
     }
   }
 
-  @override
   Future<void> add({
     required String name,
     required String category,
@@ -227,7 +187,6 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
     return '暂时无法同步，本机记录已保留';
   }
 
-  @override
   Future<void> pair(String code) async {
     if (busy) throw const api.SyncFailure('正在同步，请稍后再试');
     busy = true;
@@ -269,13 +228,11 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
     _changed();
   }
 
-  @override
   Future<void> sync() async {
     if (_disposed || !paired) return;
     await _loop.request();
   }
 
-  @override
   Future<api.InventoryAudit> audit() async {
     if (busy) throw const api.SyncFailure('正在同步，请稍后再核对');
     final binding = _binding;

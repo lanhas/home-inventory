@@ -1,20 +1,4 @@
-import 'package:flutter/widgets.dart';
-import 'package:flutter_svg/flutter_svg.dart';
-
-// The original 家有 mark and illustration from the design prototype.
-Widget brandMark(double size) => SvgPicture.string(
-  _mark,
-  width: size,
-  height: size,
-  excludeFromSemantics: true,
-);
-Widget sleepingCat(double width) =>
-    SvgPicture.string(_cat, width: width, excludeFromSemantics: true);
-
-const _mark =
-    '''<svg viewBox="0 0 36 36" width="33" height="33" aria-hidden="true"><path fill="#30594a" d="M2 15Q2 13 5 11L15 3Q18 1 21 3L32 12Q34 14 34 17V29Q34 34 29 34H7Q2 34 2 29Z"/><path fill="#f9f4e6" d="M9 17l9-4 9 4v10H9Z"/><path stroke="#30594a" stroke-width="1.8" fill="none" d="M8 17l10 4 10-4m-10 4v7"/><circle cx="28.5" cy="6" r="3.8" fill="#e6975d"/></svg>''';
-const _cat = '''
-<svg class="drawing" width="226" height="105" viewBox="0 0 226 105" aria-hidden="true" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" class="drawing" width="226" height="105" viewBox="0 0 226 105" aria-hidden="true" fill="none">
  <ellipse cx="112" cy="95" rx="100" ry="4.3" fill="#eae3d5"/>
  <g stroke-width="1.9" stroke="#405649" stroke-linejoin="round" stroke-linecap="round">
   <!-- Potted olive -->
@@ -44,4 +28,3 @@ const _cat = '''
   <path stroke="#d99253" stroke-width="2.3" d="M198 15l-5 7M208 26l-9 2M198 35l6 4M77 8v9M72 12h10"/>
  </g>
 </svg>
-''';

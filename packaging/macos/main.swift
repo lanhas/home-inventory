@@ -7,6 +7,7 @@ import FlutterMacOS
     var window: NSWindow?
     private let installer = UpdateInstaller()
     private var updates: FlutterMethodChannel?
+    private var web: InventoryWebView?
 
     @objc private func checkForUpdates(_ sender: Any?) {
         updates?.invokeMethod("check", arguments: nil)
@@ -49,6 +50,9 @@ import FlutterMacOS
         window.orderOut(nil)
         #else
         app.setActivationPolicy(.regular)
+        web = InventoryWebView(messenger: controller.engine.binaryMessenger) { [weak controller] in
+            controller?.view
+        }
         let channel = FlutterMethodChannel(name: "app.jiayou/updates",
                                            binaryMessenger: controller.engine.binaryMessenger)
         channel.setMethodCallHandler { [installer] call, result in

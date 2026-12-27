@@ -14,6 +14,20 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.19.0'
+          package-manager-cache: false
+      - name: Build and test the TypeScript application
+        working-directory: apps/web
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { throw 'npm dependency installation failed' }
+          npm run build
+          if ($LASTEXITCODE) { throw 'TypeScript build failed' }
+          npm test
+          if ($LASTEXITCODE) { throw 'TypeScript tests failed' }
       - name: Install the tested Flutter SDK
         shell: pwsh
         run: |
@@ -36,17 +50,59 @@ jobs:
           flutter build windows --release --no-pub
       - name: Package the app and update helper
         run: python -B scripts/package_windows_client.py
+      - name: Check the WebView2 Runtime on the CI runner
+        shell: pwsh
+        run: |
+          function Get-WebViewRuntimeVersion {
+            $client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+            foreach ($key in @("HKLM:\SOFTWARE\WOW6432Node\$client", "HKCU:\SOFTWARE\$client")) {
+              $pv = Get-ItemPropertyValue -LiteralPath $key -Name pv -ErrorAction SilentlyContinue
+              if ($pv -and [version]$pv -gt [version]'0.0.0.0') { return $pv }
+            }
+          }
+          if (-not (Get-WebViewRuntimeVersion)) {
+            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup -MaximumRetryCount 2
+            $signature = Get-AuthenticodeSignature -LiteralPath $setup
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
+              throw 'WebView2 bootstrapper signature verification failed'
+            }
+            $install = Start-Process -FilePath $setup -ArgumentList '/silent', '/install' -Wait -PassThru
+            if (-not (Get-WebViewRuntimeVersion)) {
+              throw "WebView2 Runtime installation failed ($($install.ExitCode))"
+            }
+          }
+          Write-Output "WebView2 Runtime $(Get-WebViewRuntimeVersion)"
       - name: Launch packaged client in a clean runner profile
         shell: pwsh
         run: |
           $folder = Join-Path $env:RUNNER_TEMP 'Jiayou Desktop'
           Expand-Archive -LiteralPath 'dist/jiayou-windows-x64.zip' -DestinationPath $folder
+          $assets = Join-Path $folder 'data\flutter_assets'
+          $built = Get-FileHash -LiteralPath 'apps/client/assets/jiayou.html' -Algorithm SHA256
+          $packed = Get-FileHash -LiteralPath (Join-Path $assets 'assets\jiayou.html') -Algorithm SHA256
+          if ($built.Hash -ne $packed.Hash) { throw 'Unexpected packaged TypeScript bundle' }
+          foreach ($notice in @('WebView2-LICENSE.txt', 'WebView2-NOTICE.txt')) {
+            if (!(Test-Path -LiteralPath (Join-Path $assets "notices\$notice") -PathType Leaf)) {
+              throw "Missing $notice"
+            }
+          }
+          $env:JIAYOU_WEB_READY_FILE = Join-Path $env:RUNNER_TEMP "jiayou-$([guid]::NewGuid()).txt"
           $p = Start-Process -FilePath (Join-Path $folder 'home_inventory.exe') -WorkingDirectory $folder -PassThru
           try {
-            if ($p.WaitForExit(8000)) { throw "App quit during startup ($($p.ExitCode))" }
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            while (!(Test-Path -LiteralPath $env:JIAYOU_WEB_READY_FILE -PathType Leaf)) {
+              if ($p.WaitForExit(250)) { throw "App quit during startup ($($p.ExitCode))" }
+              if ($timer.Elapsed.TotalSeconds -gt 60) { throw 'The TypeScript inventory screen did not acknowledge startup' }
+            }
+            if ($p.WaitForExit(2000)) { throw "App quit after loading ($($p.ExitCode))" }
+            if ((Get-Content -Raw -LiteralPath $env:JIAYOU_WEB_READY_FILE) -cne 'ready') {
+              throw 'Unexpected WebView2 startup signal'
+            }
             $p.Refresh()
             if (!$p.MainWindowHandle -or !$p.Responding) { throw 'Desktop window did not open' }
             Write-Output 'PASS release application window is responsive'
+            Write-Output 'PASS packaged TypeScript screen received the native inventory and reported ready'
           } finally {
             if (!$p.HasExited) { $p.Kill() }
           }

@@ -1,0 +1,287 @@
+.ask-page {
+  width: 100%;
+  min-width: 0;
+  padding-top: clamp(16px, 6.5vh, 78px);
+}
+
+.ask-welcome {
+  display: grid;
+  justify-items: center;
+  gap: 23px;
+  margin-bottom: 28px;
+}
+
+.ask-welcome img {
+  display: block;
+  object-fit: contain;
+}
+
+.ask-welcome h1 {
+  color: var(--ink);
+  font-size: clamp(26px, 3vw, 34px);
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin: 0;
+}
+
+.ask-form {
+  max-width: 718px;
+  margin: 0 auto;
+  padding: 18px 18px 13px;
+  border: 1px solid #d7ddd3;
+  border-radius: 23px;
+  background: #fff;
+  box-shadow:
+    0 12px 32px -12px #3950311c,
+    0 3px 7px #39443104;
+}
+
+.ask-form:focus-within {
+  border-color: #84a290;
+  box-shadow: 0 5px 28px #294a3110;
+}
+
+.ask-form input {
+  width: 100%;
+  min-width: 0;
+  height: 29px;
+  padding: 2px 5px;
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.ask-form input::placeholder {
+  color: #8b958a;
+}
+
+.ask-actions,
+.ask-local,
+.ask-chips,
+.ask-toolbar,
+.ask-history {
+  display: flex;
+  align-items: center;
+}
+
+.ask-actions {
+  gap: 12px;
+  color: var(--muted);
+  margin-top: 20px;
+}
+
+.ask-local {
+  gap: 7px;
+  color: var(--pine);
+  font-size: 13px;
+}
+
+.ask-send {
+  margin-left: auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--pine);
+  color: white;
+}
+
+.ask-chips {
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.ask-chips button {
+  padding: 8px 14px;
+  min-height: 37px;
+  font-size: 13px;
+  gap: 7px;
+  color: #536356;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.ask-samples {
+  margin-top: 16px;
+  justify-content: center;
+}
+
+.ask-samples button:first-child svg {
+  color: var(--pine);
+}
+.ask-samples button:nth-child(2) svg {
+  color: var(--amber);
+}
+.ask-samples button:nth-child(3) svg {
+  color: #8e7657;
+}
+
+.ask-recent {
+  margin-top: clamp(36px, 9vh, 89px);
+}
+.ask-recent .between {
+  margin-bottom: 17px;
+}
+.ask-recent h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ask-link {
+  gap: 6px;
+  padding: 8px 2px;
+  color: var(--pine);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ask-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+
+.ask-empty p {
+  margin: 0;
+}
+.ask-active {
+  padding-top: 0;
+}
+.ask-active .ask-form {
+  max-width: none;
+}
+.ask-toolbar {
+  margin-bottom: 18px;
+  gap: 12px;
+}
+.ask-toolbar h1 {
+  margin: 0 auto 0 0;
+  font-size: 24px;
+}
+.ask-history {
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.ask-history button:disabled {
+  opacity: 0.32;
+}
+
+.ask-bubble {
+  width: fit-content;
+  max-width: 88%;
+  margin: 22px 0 20px auto;
+  background: var(--sage);
+  color: var(--ink);
+  border-radius: 17px 17px 5px 17px;
+  padding: 12px 17px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ask-reply {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  overflow-wrap: anywhere;
+}
+
+.ask-reply p {
+  color: var(--ink);
+  font-weight: 500;
+  line-height: 1.7;
+  margin: 0 0 3px;
+}
+
+.ask-next {
+  margin: 17px 0 24px 38px;
+}
+.ask-new {
+  margin: 18px 0 0 38px;
+}
+@media (hover: hover) {
+  .ask-send:hover {
+    background-color: #1f4234;
+  }
+  .ask-link:hover {
+    text-decoration: underline;
+  }
+  .ask-chips button:hover {
+    background: var(--mist);
+    border-color: #c8d7c9;
+  }
+}
+
+@media (max-width: 760px) {
+  .ask-page:not(.ask-active) {
+    padding-top: 20px;
+  }
+  .ask-welcome {
+    gap: 16px;
+    margin-bottom: 22px;
+  }
+  .ask-welcome img {
+    width: 158px;
+    height: auto;
+  }
+  .ask-form {
+    border-radius: 19px;
+    padding: 15px 12px 11px;
+  }
+  .ask-actions {
+    margin-top: 16px;
+  }
+  .ask-send {
+    width: 40px;
+    height: 40px;
+  }
+  .ask-chips {
+    gap: 7px;
+  }
+  .ask-chips button {
+    font-size: 12px;
+    gap: 5px;
+    padding: 8px 10px;
+  }
+  .ask-recent {
+    margin-top: 34px;
+  }
+  .ask-recent .between {
+    margin-bottom: 12px;
+  }
+  .ask-toolbar {
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .ask-toolbar h1 {
+    font-size: 20px;
+  }
+  .ask-next,
+  .ask-new {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 370px) {
+  .ask-welcome h1 {
+    font-size: 23px;
+  }
+  .ask-samples svg {
+    display: none;
+  }
+  .ask-history {
+    gap: 0;
+  }
+  .ask-history .icon {
+    width: 28px;
+  }
+  .ask-link {
+    font-size: 12px;
+    gap: 3px;
+  }
+}

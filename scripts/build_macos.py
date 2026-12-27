@@ -116,11 +116,12 @@ def build(smoke: bool):
         run("xcrun", "swiftc", "-swift-version", "5", "-sdk", sdk,
             "-target", f"arm64-apple-macosx{DEPLOYMENT}", "-O", "-whole-module-optimization",
             "-module-cache-path", modules / "swift-module-cache",
-            "-I", modules, "-F", frameworks, "-framework", "FlutterMacOS", "-framework", "Sparkle", "-lsqlite3",
+            "-I", modules, "-F", frameworks, "-framework", "FlutterMacOS", "-framework", "Sparkle",
+            "-framework", "WebKit", "-lsqlite3",
             "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
             *(["-D", "SMOKE_TEST"] if smoke else []),
             ROOT / "packaging/macos/main.swift", ROOT / "packaging/macos/UpdateInstaller.swift",
-            MACOS / "Flutter/GeneratedPluginRegistrant.swift",
+            CLIENT / "apple/InventoryWebView.swift", MACOS / "Flutter/GeneratedPluginRegistrant.swift",
             *objects, "-o", executable)
         run("codesign", "--force", "--sign", "-", "--timestamp=none",
             "--entitlements", entitlements, app)
