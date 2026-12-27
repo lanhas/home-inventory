@@ -19,6 +19,7 @@ def run(folder, *command, **settings):
     subprocess.run(command, cwd=folder, env={**os.environ, **settings}, check=True)
 
 
+run(root, sys.executable, "-I", "-B", "scripts/release_client.py", "check")
 run(root, sys.executable, "-I", "-B", "scripts/test_check_sync.py")
 run(root / "apps/updater", "go", "test", "-count=1", "./...")
 run(root / "apps/updater", "go", "vet", "./...")

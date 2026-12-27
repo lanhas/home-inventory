@@ -1,8 +1,10 @@
 # 家有 · 家庭物品管理应用
 
-**开发版 0.2.0**　｜　iPhone · Mac · Windows
+**家有 0.3.0**　｜　[下载桌面发行版](https://github.com/lanhas/home-inventory/releases/latest)　·　[应用内更新与发布步骤](docs/updates.md)
 
-**本次更新**　[核对 Mac 与 Windows 同步、使用衣橱搭配](docs/phase-2.md)　·　[Windows 只读统计脚本](scripts/check_sync.py)
+0.3.0 起，桌面发行版可以在应用内检查更新、查看新版说明、下载并重启安装。原有 0.2.0 需要手动换到这个版本一次。仓库保持私有，首次检查需在客户端内配置本仓库的只读授权。iPhone 仍待签名与分发。
+
+**库存与搭配**　[核对 Mac 与 Windows 同步、使用衣橱搭配](docs/phase-2.md)　·　[Windows 只读统计脚本](scripts/check_sync.py)
 
 **Mac 与 iPhone**　[Apple Silicon 本机构建、配对与实测记录](docs/macos-handoff.md)　·　[iPhone 预检、签名和真机验收](docs/ios-handoff.md)
 
