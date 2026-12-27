@@ -2,10 +2,18 @@ import type { Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AvailableUpdate, Routes, Snapshot } from "../src/bridge";
+import {
+  defaultPreferences,
+  type Preferences,
+  type ModelSettingsData,
+} from "../src/bridge";
 import type { Item } from "../src/inventory";
 
 export interface MountOptions {
   windows?: boolean;
+  preferences?: Partial<Preferences>;
+  modelFail?: boolean;
+  preferencesFail?: boolean;
   empty?: boolean;
   paired?: boolean;
   personalInstall?: boolean;
@@ -97,6 +105,8 @@ function initialState(options: MountOptions): Snapshot {
         ),
       ];
   return {
+    preferences: { ...defaultPreferences, ...options.preferences },
+    modelEnabled: false,
     version: "0.4.0",
     build: 4,
     personalInstall: options.personalInstall ?? false,
@@ -129,6 +139,13 @@ export async function mount(page: Page, options: MountOptions = {}) {
   await page.addInitScript(
     ({ state, options }) => {
       let authorized = options.authorized ?? options.offer !== undefined;
+      const blankModel: ModelSettingsData = {
+        baseUrl: "",
+        model: "",
+        enabled: false,
+        hasKey: false,
+      };
+      let model = blankModel;
       let choice: string | null = null;
       let sequence = 0;
       let available: AvailableUpdate | null = null;
@@ -220,6 +237,44 @@ export async function mount(page: Page, options: MountOptions = {}) {
 
       async function invoke(request: Request): Promise<Routes[Method][1]> {
         switch (request.method) {
+          case "savePreferences":
+            if (options.preferencesFail) throw Error("本机设置保存失败");
+            if (
+              !state.preferences.autoSync &&
+              request.args.autoSync &&
+              state.online
+            )
+              synchronize();
+            Object.assign(state.preferences, request.args);
+            publish();
+            return null;
+          case "modelSettings":
+            return model;
+          case "testModel":
+            if (options.modelFail) throw Error("无法连接模型服务");
+            return null;
+          case "saveModel": {
+            const { baseUrl, enabled, model: id, key } = request.args;
+            model = {
+              baseUrl,
+              model: id,
+              enabled,
+              hasKey:
+                key == null ? model.hasKey && model.baseUrl === baseUrl : !!key,
+            };
+            state.modelEnabled = enabled;
+            publish();
+            return model;
+          }
+          case "clearModel":
+            model = blankModel;
+            state.modelEnabled = false;
+            publish();
+            return null;
+          case "interpretQuestion":
+            if (!state.modelEnabled || options.modelFail)
+              throw Error("无法连接模型服务");
+            return "围巾";
           case "snapshot":
             return state;
           case "selectPhoto":
@@ -252,7 +307,7 @@ export async function mount(page: Page, options: MountOptions = {}) {
               editKey: id + "-1",
               revision: 1,
               photo_hash: ticket ? "e".repeat(64) : "",
-              pending: !state.online,
+              pending: !state.online || !state.preferences.autoSync,
               created_at: new Date().toISOString(),
             });
             choice = null;
@@ -279,7 +334,7 @@ export async function mount(page: Page, options: MountOptions = {}) {
                 : removePhoto
                   ? ""
                   : item.photo_hash,
-              pending: !state.online,
+              pending: !state.online || !state.preferences.autoSync,
             });
             choice = null;
             publish();

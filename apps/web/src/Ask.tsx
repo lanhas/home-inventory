@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUp,
@@ -11,10 +11,12 @@ import {
   Plus,
   Search,
   Shirt,
+  Sparkles,
 } from "lucide-react";
 import cat from "./art/cat.svg";
 import brand from "./art/brand.svg";
-import { ItemGrid } from "./common";
+import { bridge, ItemGrid, useHome } from "./common";
+import { modelUpdates } from "./ModelSettings";
 import { answer, type Item } from "./inventory";
 import "./ask.css";
 
@@ -27,6 +29,8 @@ interface AskProps {
 
 interface Turn {
   query: string;
+  /** Missing for local searches. Null means the explicit AI request failed. */
+  keywords?: string | null;
   /** A followup always uses the list the user saw when they asked. */
   previous?: Item[];
 }
@@ -51,17 +55,63 @@ function followups(items: Item[]): string[] {
 }
 
 export default function Ask({ items, add, open, browse }: AskProps) {
+  const { preferences, modelEnabled } = useHome();
   const [query, setQuery] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [index, setIndex] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
+  const [endpoint, setEndpoint] = useState("");
+  const [interpreting, setInterpreting] = useState(false);
+  const request = useRef(0);
   const turn = turns[index];
-  const result = useMemo(
-    () => turn && answer(items, turn.query, turn.previous),
-    [items, turn],
-  );
+  const result = useMemo(() => {
+    if (!turn) return;
+    if (turn.keywords) {
+      const match = answer(items, turn.keywords, turn.previous);
+      if (match.items.length) return { ...match, source: "AI 理解 · 本机记录" };
+    }
+    const source =
+      turn.keywords === undefined
+        ? "本机记录"
+        : turn.keywords
+          ? "AI 检索词未匹配，已按原问题查找本机记录"
+          : "AI 理解暂不可用，已按原问题查找本机记录";
+    return { ...answer(items, turn.query, turn.previous), source };
+  }, [items, turn]);
 
-  function ask(question: string) {
+  function invalidate() {
+    request.current++;
+    setInterpreting(false);
+  }
+
+  useEffect(() => {
+    let version = 0;
+    const load = () => {
+      const id = ++version;
+      invalidate();
+      setEndpoint("");
+      if (!modelEnabled) return;
+      bridge
+        .invoke("modelSettings", null)
+        .then((data) => {
+          if (id === version && data.enabled)
+            setEndpoint(new URL(data.baseUrl).origin);
+        })
+        .catch(() => {
+          // Local search remains available even if model settings cannot load.
+        });
+    };
+    load();
+    modelUpdates.addEventListener("change", load);
+    return () => {
+      version++;
+      request.current++;
+      modelUpdates.removeEventListener("change", load);
+    };
+  }, [modelEnabled]);
+
+  function ask(question: string, keywords?: string | null) {
+    invalidate();
     const text = question.trim();
     if (!text) {
       input.current?.focus();
@@ -70,7 +120,7 @@ export default function Ask({ items, add, open, browse }: AskProps) {
     // Branching from an earlier question discards only its later followups.
     const next = [
       ...turns.slice(0, index + 1),
-      { query: text, previous: result?.items },
+      { query: text, keywords, previous: result?.items },
     ].slice(-20);
     setTurns(next);
     setIndex(next.length - 1);
@@ -78,7 +128,30 @@ export default function Ask({ items, add, open, browse }: AskProps) {
     input.current?.blur();
   }
 
+  async function interpret() {
+    const question = query.trim();
+    if (!modelEnabled || !endpoint || !question || interpreting) return;
+    const id = ++request.current;
+    setInterpreting(true);
+    // Only the current question crosses the bridge, never the local results
+    // or other turns. Edits and navigation invalidate a late response.
+    let keywords: string | null;
+    try {
+      const text = await bridge.invoke("interpretQuestion", { question });
+      keywords = text.trim() || null;
+    } catch {
+      keywords = null;
+    }
+    if (id === request.current) ask(question, keywords);
+  }
+
+  function navigate(next: number) {
+    invalidate();
+    setIndex(next);
+  }
+
   function reset() {
+    invalidate();
     setTurns([]);
     setIndex(-1);
     setQuery("");
@@ -98,7 +171,7 @@ export default function Ask({ items, add, open, browse }: AskProps) {
                 aria-label="上一问"
                 title="上一问"
                 disabled={index === 0}
-                onClick={() => setIndex(index - 1)}
+                onClick={() => navigate(index - 1)}
               >
                 <ChevronLeft size={17} />
               </button>
@@ -111,7 +184,7 @@ export default function Ask({ items, add, open, browse }: AskProps) {
                 aria-label="下一问"
                 title="下一问"
                 disabled={index === turns.length - 1}
-                onClick={() => setIndex(index + 1)}
+                onClick={() => navigate(index + 1)}
               >
                 <ChevronRight size={17} />
               </button>
@@ -153,7 +226,10 @@ export default function Ask({ items, add, open, browse }: AskProps) {
             if (event.key === "Enter" && event.nativeEvent.isComposing)
               event.preventDefault();
           }}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            invalidate();
+            setQuery(event.target.value);
+          }}
         />
         <div className="ask-actions">
           <button
@@ -165,6 +241,18 @@ export default function Ask({ items, add, open, browse }: AskProps) {
           >
             <Camera size={20} />
           </button>
+          {modelEnabled && endpoint && (
+            <button
+              type="button"
+              className="ask-model"
+              aria-describedby="ask-model-note"
+              disabled={!query.trim() || interpreting}
+              onClick={() => void interpret()}
+            >
+              <Sparkles size={15} />
+              {interpreting ? "理解中…" : "AI 理解"}
+            </button>
+          )}
           <span className="ask-local">
             <Search size={14} />
             本地查找
@@ -178,6 +266,11 @@ export default function Ask({ items, add, open, browse }: AskProps) {
             <ArrowUp size={22} />
           </button>
         </div>
+        {modelEnabled && endpoint && (
+          <p className="subtle ask-model-note" id="ask-model-note">
+            仅点「AI 理解」会把本次问题发往 {endpoint}。回车只查本机。
+          </p>
+        )}
       </form>
 
       {turn && result ? (
@@ -188,7 +281,7 @@ export default function Ask({ items, add, open, browse }: AskProps) {
             <div>
               <p>{result.text}</p>
               <span className="subtle">
-                本机记录
+                {result.source}
                 {result.items.some((item) => item.pending)
                   ? " · 含待同步物品"
                   : ""}
@@ -234,26 +327,28 @@ export default function Ask({ items, add, open, browse }: AskProps) {
               </button>
             ))}
           </div>
-          <section className="ask-recent">
-            <div className="between">
-              <h2>最近新增</h2>
-              <button type="button" className="ask-link" onClick={browse}>
-                查看全部 <ArrowRight size={16} />
-              </button>
-            </div>
-            {items.length ? (
-              <ItemGrid items={items.slice(0, 5)} open={open} />
-            ) : (
-              <div className="empty ask-empty">
-                <PackageOpen size={28} strokeWidth={1.5} />
-                <p>还没有记录，从家里的第一件物品开始吧。</p>
-                <button type="button" className="secondary" onClick={add}>
-                  <Plus size={16} />
-                  新增物品
+          {preferences.showRecent && (
+            <section className="ask-recent">
+              <div className="between">
+                <h2>最近新增</h2>
+                <button type="button" className="ask-link" onClick={browse}>
+                  查看全部 <ArrowRight size={16} />
                 </button>
               </div>
-            )}
-          </section>
+              {items.length ? (
+                <ItemGrid items={items.slice(0, 5)} open={open} />
+              ) : (
+                <div className="empty ask-empty">
+                  <PackageOpen size={28} strokeWidth={1.5} />
+                  <p>还没有记录，从家里的第一件物品开始吧。</p>
+                  <button type="button" className="secondary" onClick={add}>
+                    <Plus size={16} />
+                    新增物品
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
         </>
       )}
     </section>

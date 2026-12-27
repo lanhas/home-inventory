@@ -1,6 +1,6 @@
 // In-memory adapter for the real React screens. The build prepends the same
 // fictional household used by prototype/data.js. Never open a native channel.
-import type { Routes, Snapshot } from "../src/bridge";
+import { defaultPreferences, type Routes, type Snapshot } from "../src/bridge";
 import { validateDraft, type Item } from "../src/inventory";
 
 declare const categories: { name: string }[];
@@ -34,9 +34,11 @@ const inventory = items.map<Item>((row) => ({
 }));
 const scarf = inventory[0];
 const state: Snapshot = {
+  preferences: { ...defaultPreferences },
+  modelEnabled: false,
   items: inventory,
   outfits: [{ id: "winter", name: "冬日通勤", itemIds: ["1", "0", "2"] }],
-  platform: "macos",
+  platform: window.matchMedia("(max-width: 640px)").matches ? "ios" : "macos",
   personalInstall: false,
   version: "演示版",
   build: 0,
@@ -60,6 +62,7 @@ function publish() {
     : hasConflict
       ? "有物品需核对"
       : "已同步";
+  if (!state.preferences.autoSync) state.status = "自动同步已关闭";
   if (pending) state.status += " · " + pending + " 待同步";
   control("everyday").setAttribute(
     "aria-pressed",
@@ -89,7 +92,8 @@ control("offline").onclick = () => {
 control("everyday").onclick = () => {
   state.online = true;
   state.lastSync = new Date().toISOString();
-  inventory.forEach((item) => (item.pending = false));
+  if (state.preferences.autoSync)
+    inventory.forEach((item) => (item.pending = false));
   publish();
 };
 function restart(hash: string) {
@@ -97,7 +101,12 @@ function restart(hash: string) {
   location.reload();
 }
 control("conflict").onclick = () => restart("conflict");
-control("reset").onclick = () => restart("everyday");
+control("reset").onclick = () =>
+  restart(
+    location.pathname.endsWith("settings-preview.html")
+      ? "settings"
+      : "everyday",
+  );
 
 const pictures = new Map<string, string>();
 async function photo(hash: string) {
@@ -157,6 +166,24 @@ function choose() {
 
 async function invoke(event: Request): Promise<Routes[keyof Routes][1]> {
   switch (event.method) {
+    case "savePreferences": {
+      const paused = !state.preferences.autoSync;
+      if (
+        event.args.defaultLocation &&
+        Array.from(event.args.defaultLocation).length > 512
+      )
+        throw Error("默认位置最多 512 个字");
+      Object.assign(state.preferences, event.args);
+      if (paused && state.preferences.autoSync && state.online)
+        for (const item of inventory) item.pending = false;
+      publish();
+      return null;
+    }
+    case "modelSettings":
+      return { baseUrl: "", model: "", hasKey: false, enabled: false };
+    case "testModel":
+    case "saveModel":
+      throw Error("离线演示不会保存密钥或连接模型，请在客户端内配置。");
     case "snapshot":
       return state;
     case "photo":
@@ -177,7 +204,7 @@ async function invoke(event: Request): Promise<Routes[keyof Routes][1]> {
         ...validateDraft(event.args),
         id,
         created_at: new Date().toISOString(),
-        pending: !state.online,
+        pending: !state.online || !state.preferences.autoSync,
         photo_hash: event.args.ticket ?? "",
         revision: 1,
         editKey: id,
@@ -198,7 +225,7 @@ async function invoke(event: Request): Promise<Routes[keyof Routes][1]> {
       Object.assign(item, validateDraft(args), {
         revision: item.revision! + 1,
         editKey: "edit-" + ++serial,
-        pending: !state.online,
+        pending: !state.online || !state.preferences.autoSync,
         photo_hash: args.removePhoto ? "" : (args.ticket ?? item.photo_hash),
       });
       publish();
@@ -209,7 +236,7 @@ async function invoke(event: Request): Promise<Routes[keyof Routes][1]> {
       if (!item.conflict || item.conflict.editKey !== event.args.remoteKey)
         throw Error("请重新核对。");
       if (event.args.keepLocal) {
-        item.pending = !state.online;
+        item.pending = !state.online || !state.preferences.autoSync;
         item.editKey = "edit-" + ++serial;
         item.revision = 3;
       } else Object.assign(item, item.conflict);
@@ -228,6 +255,7 @@ async function invoke(event: Request): Promise<Routes[keyof Routes][1]> {
       publish();
       return null;
     case "sync":
+      inventory.forEach((item) => (item.pending = false));
       control("everyday").click();
       return null;
     default:
@@ -278,5 +306,8 @@ function enter(label: string, done: () => void) {
   });
 }
 document.addEventListener("DOMContentLoaded", () =>
-  enter("全部物品", () => enter(scarf.name, () => {})),
+  location.hash === "#settings" ||
+  (location.pathname.endsWith("settings-preview.html") && !location.hash)
+    ? enter("设置", () => {})
+    : enter("全部物品", () => enter(scarf.name, () => {})),
 );

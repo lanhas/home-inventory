@@ -49,7 +49,7 @@ export function Directory({
   go: (route: Route) => void;
   add: () => void;
 }) {
-  const { items } = useHome();
+  const { items, preferences } = useHome();
   const [query, setQuery] = useState("");
   const rows = places
     ? groupLocations(items).map((group) => ({
@@ -62,11 +62,16 @@ export function Directory({
           .join("、"),
         route: { page: "items", location: group.location } as Route,
       }))
-    : Object.entries(catalog).map(([category, subs]) => ({
+    : [
+        ...preferences.quickCategories,
+        ...Object.keys(catalog).filter(
+          (key) => !preferences.quickCategories.includes(key),
+        ),
+      ].map((category) => ({
         key: category,
         title: category,
         count: items.filter((i) => i.category === category).length,
-        sub: subs.join(" · "),
+        sub: catalog[category].join(" · "),
         route: { page: "items", category } as Route,
       }));
   const word = query.trim().toLocaleLowerCase();
@@ -156,7 +161,7 @@ export function Browse({
   add,
   compose,
 }: BrowseProps) {
-  const { items } = useHome();
+  const { items, preferences } = useHome();
   const [filter, setFilter] = useState<InventoryFilter>({});
   const [expanded, setExpanded] = useState(false);
   const scoped = useMemo(
@@ -182,7 +187,8 @@ export function Browse({
     setFilter({});
     setSub("");
   };
-  const [sort, setSort] = useState<"added" | "purchased" | "name">("added");
+  const [manualSort, setSort] = useState<typeof preferences.sort>();
+  const sort = manualSort ?? preferences.sort;
   if (sort === "purchased")
     visible.sort((a, b) => b.purchased_on.localeCompare(a.purchased_on));
   if (sort === "name")
@@ -335,7 +341,11 @@ export function Browse({
         )}
       </div>
       {visible.length ? (
-        <ItemGrid items={visible} open={open} />
+        <ItemGrid
+          items={visible}
+          open={open}
+          list={preferences.view === "list"}
+        />
       ) : (
         <section className="empty">
           <FolderOpen size={35} />

@@ -54,13 +54,23 @@ body {display:grid;grid-template-rows:52px 1fr}
 </header>
 <img id="catalog" hidden alt="" src="data:image/png;base64,${catalog}">
 `;
-const out = file("../../../.build/item-edit-preview.html");
 await mkdir(file("../../../.build"), { recursive: true });
-await writeFile(
-  out,
-  html
-    .replace("<title>家有</title>", "<title>家有 · 物品编辑演示</title>")
-    .replace("script-src ", "script-src 'sha256-" + pin + "' ")
-    .replace("<body>", () => "<body>" + bar + "<script>" + code + "</script>"),
-);
-console.log(out);
+for (const entry of ["item-edit", "settings"]) {
+  const out = file("../../../.build/" + entry + "-preview.html");
+  const settings = entry === "settings";
+  const heading = settings ? "设置演示" : "物品编辑演示";
+  const controls = settings
+    ? bar.replace("编辑演示", "设置演示").replace("回到围巾详情", "回到设置")
+    : bar;
+  await writeFile(
+    out,
+    html
+      .replace("<title>家有</title>", "<title>家有 · " + heading + "</title>")
+      .replace("script-src ", "script-src 'sha256-" + pin + "' ")
+      .replace(
+        "<body>",
+        () => "<body>" + controls + "<script>" + code + "</script>",
+      ),
+  );
+  console.log(out);
+}

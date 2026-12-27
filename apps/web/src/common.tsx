@@ -196,15 +196,22 @@ export function ItemGrid({
   items,
   open,
   selection,
+  list = false,
 }: {
   items: Item[];
   open: (item: Item) => void;
   selection?: string[];
+  list?: boolean;
 }) {
   const [limit, setLimit] = useState(48);
   return (
     <>
-      <div className={"item-grid" + (selection ? " selectable" : "")}>
+      <div
+        className={
+          "item-grid" +
+          (selection ? " selectable" : list ? " inventory-list" : "")
+        }
+      >
         {items.slice(0, limit).map((item) => {
           const selected = selection?.includes(item.id);
           return (
@@ -222,6 +229,11 @@ export function ItemGrid({
                 <span className="tick">{selected && <Check size={16} />}</span>
               )}
               <b>{item.name}</b>
+              {list && (
+                <span className="item-class">
+                  {item.category} / {item.subcategory}
+                </span>
+              )}
               <small>
                 <MapPin size={13} />
                 <span>{item.location || "未设位置"}</span>

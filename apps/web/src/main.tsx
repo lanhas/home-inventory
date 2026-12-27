@@ -14,22 +14,26 @@ import {
   PackageOpen,
   Plus,
   Server,
+  Settings as SettingsIcon,
   type LucideIcon,
 } from "lucide-react";
 import "./style.css";
 import brand from "./art/brand.svg";
 import { type Snapshot, problem } from "./bridge";
 import { bridge, CategoryIcon, Dialog, Home } from "./common";
-import { catalog, type Item, type Outfit } from "./inventory";
+import { type Item, type Outfit } from "./inventory";
 import Ask from "./Ask";
 import { Browse, Directory, titleOf, type Route } from "./Browse";
 import { ItemEditor, Detail, type InitialValues } from "./Items";
 import { OutfitEditor, Outfits } from "./Outfits";
 import { Updates } from "./Updates";
 import { Connection } from "./Connection";
+import { ModelSettings } from "./ModelSettings";
+import { Settings, PreferencesDialog, type PreferencePanel } from "./Settings";
 
 type Overlay =
-  | { name: "updates" | "connection" | "more" }
+  | { name: "updates" | "connection" | "more" | "model" }
+  | { name: "preferences"; panel: PreferencePanel }
   | { name: "item"; id: string; fromHost?: boolean; startEditing?: boolean }
   | { name: "add"; values: InitialValues }
   | { name: "compose"; start?: Item; original?: Outfit };
@@ -58,6 +62,7 @@ function App() {
   const [home, setHome] = useState<Snapshot | null>(null);
   const [failure, setFailure] = useState("");
   const [route, setRoute] = useState<Route>({ page: "ask" });
+  const [settings, setSettings] = useState(false);
   const [sub, setSub] = useState("");
   const [modal, setModal] = useState<Overlay | null>(null);
   const [toast, setToast] = useState<{ text: string; editId?: string } | null>(
@@ -67,9 +72,13 @@ function App() {
   const screen = useRef<HTMLDivElement>(null);
   const boot = () => {
     setFailure("");
-    bridge
-      .invoke("snapshot", null)
-      .then(setHome, (e) => setFailure(problem(e)));
+    bridge.invoke("snapshot", null).then(
+      (data) => {
+        setRoute({ page: data.preferences.startPage });
+        setHome(data);
+      },
+      (e) => setFailure(problem(e)),
+    );
   };
   useEffect(() => {
     const off = bridge.watch((event) => {
@@ -114,21 +123,27 @@ function App() {
     );
 
   const go = (next: Route) => {
+    setSettings(false);
     setRoute(next);
     setSub("");
     setModal(null);
   };
   const close = () => setModal(null);
+  const showSettings = () => {
+    close();
+    setSettings(true);
+  };
   const add = (withPhoto = false) => {
-    const values =
-      route.page === "items"
-        ? {
-            category: route.category,
-            subcategory: sub,
-            location: route.location,
-          }
-        : {};
-    setModal({ name: "add", values: { ...values, withPhoto } });
+    const context = route.page === "items" ? route : undefined;
+    setModal({
+      name: "add",
+      values: {
+        category: context?.category ?? home.preferences.defaultCategory,
+        subcategory: context?.category ? sub : undefined,
+        location: context?.location ?? home.preferences.defaultLocation,
+        withPhoto,
+      },
+    });
   };
   const open = (item: Item) => setModal({ name: "item", id: item.id });
   const edit = (original?: Outfit) => setModal({ name: "compose", original });
@@ -147,6 +162,7 @@ function App() {
     const Icon = sections[page];
     const title = titleOf(dest);
     const selected =
+      !settings &&
       route.page === page &&
       (route.page !== "items" || route.category === category);
     const count =
@@ -195,20 +211,37 @@ function App() {
             {nav("items")}
             {nav("places")}
             {nav("outfits")}
-            <div className="eyebrow">常用分类</div>
-            {Object.keys(catalog)
-              .slice(0, 6)
-              .map((key) => nav("items", key))}
+            {home.preferences.quickCategories.length > 0 && (
+              <div className="eyebrow">常用分类</div>
+            )}
+            {home.preferences.quickCategories.map((key) => nav("items", key))}
             {nav("categories")}
           </nav>
           <div className="sidebar-foot">
-            <button className="nav-item" onClick={updates}>
-              <Download size={18} />
-              检查更新
-            </button>
+            <div className="settings-nav">
+              <button
+                className="nav-item"
+                aria-label="设置"
+                onClick={showSettings}
+                aria-current={settings ? "page" : undefined}
+              >
+                <SettingsIcon size={19} />
+                设置
+              </button>
+              {!settings && (
+                <button
+                  className="icon"
+                  title="检查更新"
+                  aria-label="检查更新"
+                  onClick={updates}
+                >
+                  <Download size={18} />
+                </button>
+              )}
+            </div>
             <button
               className="nav-item host-link"
-              aria-label="家庭主机"
+              aria-label={settings ? "主机状态" : "家庭主机"}
               onClick={host}
             >
               <Server size={20} />
@@ -220,7 +253,16 @@ function App() {
             </button>
           </div>
         </aside>
-        <div className="workspace">
+        <div className={settings ? "workspace showing-settings" : "workspace"}>
+          {settings && (
+            <Settings
+              back={() => setSettings(false)}
+              host={host}
+              updates={updates}
+              model={() => setModal({ name: "model" })}
+              panel={(panel) => setModal({ name: "preferences", panel })}
+            />
+          )}
           <header className="topbar">
             <div className="desktop-crumb">
               <House size={17} />
@@ -255,6 +297,9 @@ function App() {
                 onClick={host}
               >
                 <Status home={home} />
+              </button>
+              <button className="icon" aria-label="设置" onClick={showSettings}>
+                <SettingsIcon size={19} />
               </button>
               <button className="icon" aria-label="检查更新" onClick={updates}>
                 <Download size={19} />
@@ -317,6 +362,10 @@ function App() {
         <Dialog title="更多" close={close}>
           {nav("places")}
           {nav("outfits")}
+          <button className="nav-item" aria-label="设置" onClick={showSettings}>
+            <SettingsIcon size={19} />
+            设置
+          </button>
           <button className="nav-item" onClick={host}>
             <Server size={19} />
             家庭主机
@@ -326,6 +375,10 @@ function App() {
             检查更新
           </button>
         </Dialog>
+      )}
+      {modal?.name === "model" && <ModelSettings close={close} />}
+      {modal?.name === "preferences" && (
+        <PreferencesDialog panel={modal.panel} close={close} />
       )}
       {modal?.name === "updates" && <Updates close={close} />}
       {modal?.name === "connection" && (
