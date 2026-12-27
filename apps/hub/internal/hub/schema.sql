@@ -1,4 +1,4 @@
--- v1 only supports creation. Preserve the full wire snapshot, including tags,
+-- Preserve the full wire snapshot, including tags,
 -- so the change feed never has to reconstruct an old version from live rows.
 CREATE TABLE server_state (
     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),

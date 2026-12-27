@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -58,7 +59,7 @@ func (h *Hub) route(w http.ResponseWriter, r *http.Request) (any, error) {
 			Invite     string `json:"invite"`
 			DeviceName string `json:"device_name"`
 		}
-		if err := readJSON(w, r, &req); err != nil {
+		if _, err := readJSON(w, r, &req); err != nil {
 			return nil, err
 		}
 		if !validText(req.DeviceName, 120, true) || req.Invite == "" {
@@ -71,29 +72,8 @@ func (h *Hub) route(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	switch route {
-	case "GET /v1/sync/status":
-		var latest int64
-		if err := h.db.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM changelog").Scan(&latest); err != nil {
-			return nil, err
-		}
-		return map[string]any{"family_id": h.familyID, "epoch": h.epoch, "latest_seq": latest}, nil
-	case "POST /v1/sync/operations":
-		var op operation
-		if err := readJSON(w, r, &op); err != nil {
-			return nil, err
-		}
-		return h.create(ctx, device, op)
-	case "GET /v1/sync/changes":
-		q, err := url.ParseQuery(r.URL.RawQuery)
-		if err != nil {
-			return nil, apiError{400, "invalid_query"}
-		}
-		after, e1 := param(q, "after", 0)
-		limit, e2 := param(q, "limit", 100)
-		if e1 != nil || e2 != nil || after < 0 || limit < 1 || limit > 200 {
-			return nil, apiError{400, "invalid_query"}
-		}
-		return h.changes(ctx, after, int(limit))
+	case "GET /v1/sync/status", "POST /v1/sync/operations", "GET /v1/sync/changes":
+		return h.syncRequest(w, r, device)
 	}
 	if hash, ok := strings.CutPrefix(r.URL.Path, "/v1/media/"); ok {
 		if !validHash(hash) {
@@ -113,6 +93,73 @@ func (h *Hub) route(w http.ResponseWriter, r *http.Request) (any, error) {
 	return nil, apiError{404, "not_found"}
 }
 
+func (h *Hub) syncRequest(w http.ResponseWriter, r *http.Request, device string) (any, error) {
+	// Read the bounded request body before acquiring a SQLite write lock.
+	var op operation
+	var raw []byte
+	var parseErr error
+	write := r.Method == http.MethodPost
+	if write {
+		raw, parseErr = readJSON(w, r, &op)
+	}
+
+	ctx := r.Context()
+	tx, err := h.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: !write})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	// Use the very same snapshot for this check and the page/status read.
+	// Otherwise a concurrent first edit could leak into a legacy response.
+	edits := r.Header.Get("X-Jiayou-Sync") == "2"
+	if !edits {
+		var upgraded bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM changelog WHERE revision > 1)").Scan(&upgraded); err != nil {
+			return nil, err
+		}
+		if upgraded {
+			return nil, apiError{http.StatusUpgradeRequired, "client_upgrade_required"}
+		}
+	}
+	if write {
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		if op.BaseRev != nil && *op.BaseRev > 0 {
+			if !edits {
+				return nil, apiError{409, "revision_conflict"}
+			}
+			if !completeEdit(raw) {
+				return nil, apiError{400, "invalid_operation"}
+			}
+		}
+		ack, err := h.apply(ctx, tx, device, op)
+		if err != nil {
+			return nil, err
+		}
+		return ack, tx.Commit()
+	}
+
+	if r.URL.Path == "/v1/sync/status" {
+		var latest int64
+		if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM changelog").Scan(&latest); err != nil {
+			return nil, err
+		}
+		return map[string]any{"family_id": h.familyID, "epoch": h.epoch, "latest_seq": latest, "supports_edits": true}, nil
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, apiError{400, "invalid_query"}
+	}
+	after, e1 := param(q, "after", 0)
+	limit, e2 := param(q, "limit", 100)
+	if e1 != nil || e2 != nil || after < 0 || limit < 1 || limit > 200 {
+		return nil, apiError{400, "invalid_query"}
+	}
+	return h.changes(ctx, tx, after, int(limit))
+}
+
 func param(q url.Values, key string, fallback int64) (int64, error) {
 	if !q.Has(key) {
 		return fallback, nil
@@ -123,21 +170,21 @@ func param(q url.Values, key string, fallback int64) (int64, error) {
 	return strconv.ParseInt(q.Get(key), 10, 64)
 }
 
-func readJSON(w http.ResponseWriter, r *http.Request, out any) error {
+func readJSON(w http.ResponseWriter, r *http.Request, out any) ([]byte, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// json.Valid checks the whole body, including trailing values.
 	if !utf8.Valid(body) || !json.Valid(body) {
-		return apiError{400, "invalid_json"}
+		return nil, apiError{400, "invalid_json"}
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
-		return apiError{400, "invalid_json"}
+		return nil, apiError{400, "invalid_json"}
 	}
-	return nil
+	return body, nil
 }
 
 func validText(value string, max int, required bool) bool {
