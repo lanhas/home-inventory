@@ -1,10 +1,40 @@
-# 家有 · iPhone 构建与真机验收
+# 家有 · iPhone 个人安装与更新
 
-0.4.0 共用 TypeScript 界面。构建前先在仓库根目录执行 `node --experimental-strip-types scripts/verify.ts --build-web`。当前未发布 iOS 包。
+家庭版从 Mac 直接安装到自己的 iPhone。苹果账户只在 Xcode 中登录，App 的物品、照片和待同步队列仍在 iPhone 本机，与已配对的 Windows 家庭主机同步。不会上传 App 到 App Store 或 TestFlight，GitHub 正式版也不携带个人证书或通用 IPA。
 
-## 当前状态
+## 首次设置
 
-2026-12-27 在本机检查了 `aa2c53a` 对应的 iOS 工程和已解析的 Flutter 插件。Runner 的 Debug、Profile、Release 配置都选择 iOS 15.0。三项权限说明与 Keychain 配置存在。当前 Mac 只装有命令行工具，`xcrun` 找不到 `xcodebuild` 和 `iphoneos` SDK，预检结果为 **BLOCKED**。尚未编译 iPhone App、签名、安装、拍照或用 iPhone 连接家庭主机。
+1. 在 Mac 上安装 [Xcode](https://apps.apple.com/app/xcode/id497799835)。首次打开阅读许可并完成组件安装。使用 iPhoneOS SDK，真机安装无需下载模拟器运行时。
+2. 在 Xcode → Settings → Apple Accounts 登录自己的 Apple 账户，选择 Personal Team。若还没有 Apple Development 证书，点 Manage Certificates → ＋ → Apple Development。不要把账户密码、验证码或签名私钥放到聊天或 Git。
+3. 用数据线连接 iPhone，解锁并信任这台 Mac。打开 Xcode → Window → Devices and Simulators 检查手机状态。按 [Apple 真机开发模式说明](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) 在 iPhone「设置 → 隐私与安全性 → 开发者模式」开启、重启并确认。首次入口可能要在配对后出现。
+4. 双击 Mac 上的 [安装或更新家有.command](../packaging/ios/安装或更新家有.command)。首次只自动选择唯一可用的 iPhone 和唯一有效的 Apple Development 团队。签名时 Xcode 可注册设备和申请描述文件。若 iPhone 显示开发者未受信任，请在「设置 → 通用 → VPN 与设备管理」核对并信任自己的开发者身份。
+5. 打开「家有」，接入家庭网络。请在 Windows 主机为手机单独生成一个新配对码，10 分钟内在手机的「家庭主机」中粘贴，并允许本地网络。旧设备的配对码不能复用。关闭重开后，确认照片、位置和同步状态正常。
+
+## 以后更新和续签
+
+- [Apple 免费个人团队](https://developer.apple.com/help/account/basics/about-your-developer-account) 的描述文件有效期为 **7 天**。手机能打开时，先同步未上传的物品。用同一台 Mac 连接手机并双击同一入口。安装后核对输出的实际到期时间，若 Xcode 复用了有效描述文件，到期时间可能没有延长。过期后也可以覆盖安装。
+- **请勿删除手机上的 App**。保留 Mac 仓库里的 `.local/iphone.json`，它只记录签名团队、应用标识和设备选择。相同团队与 Bundle ID 用于延续 App 数据和钥匙串访问。自动安装遇到标识变化会停止。不要把测试库与正式家庭混用。
+- Mac 使用现有的 GitHub CLI 登录检查私有仓库正式版。首次使用当前本地源码。发现新版后先验证发布清单签名、版本、构建号及源码提交，在临时目录构建，不切换当前分支或覆盖工作区。成功后保存签名清单以便下次复用。仓库暂时不可达时可用上次的源码重装，苹果签名、首次拉取依赖等操作仍可能需要联网。
+- iPhone「检查更新」默认展示版本与操作说明。可选「在本机检查版本」使用独立的 GitHub 只读授权，核验同一签名清单。实际安装和续签始终在 Mac 进行。
+
+## 命令行与构建环境
+
+需要 Node.js 22.18+、Flutter 3.50.4、Git 和 Xcode。快捷入口识别系统 PATH、NVM 和 `~/Developer/jiayou-tools/{flutter,pub-cache}`。GitHub CLI 只用于查询和获取私有正式版。可将仓库中的 .command 文件创建为桌面符号链接。以下命令均从项目根目录执行。
+
+```sh
+# 查询版本，不安装
+./packaging/ios/安装或更新家有.command --check
+# 检查工具、参数和真机，不安装
+node --experimental-strip-types scripts/install_iphone.ts --check
+# 多个团队或设备时，用本机实际值替换占位符。首次手动指定后即可使用快捷入口
+node --experimental-strip-types scripts/install_iphone.ts --install --team TEAMID --device UDID
+# 无需检查新版本，直接重装当前版本
+./packaging/ios/安装或更新家有.command --renew
+```
+
+默认 Bundle ID 为 `app.jiayou.homeInventory.<小写团队ID>`。已有手动安装记录时请在首次运行 CLI 时传入原始 `--bundle`。安装工具使用 Xcode 的 devicectl，要求 Xcode 当前能识别并支持该设备。App 部署目标与 devicectl 支持的设备范围需分别确认。
+
+## 插件和最低系统要求
 
 | 锁定的 iOS 插件 | 本机静态检查结果 |
 | --- | --- |
@@ -35,11 +65,9 @@ python3 scripts/verify_ios.py --build
 
 `--build` 在工具就绪后执行锁定依赖解析和 `flutter build ios --release --no-codesign --no-pub`，检查产物中权限说明和 arm64 架构。首次解析和编译可能要下载依赖，按本机诊断准备 Swift Package Manager 或 CocoaPods。产物位于 `apps/client/build/ios/iphoneos/Runner.app`。无签名产物不能直接安装在 iPhone 上。
 
-## 签名与安装
+## 独立验证
 
-1. 在 Xcode 打开 `apps/client/ios/Runner.xcworkspace`，选择 Runner target → Signing & Capabilities，选择自己的 Team 和唯一 Bundle Identifier，启用自动签名。参考 [Flutter iOS 发布设置](https://docs.flutter.dev/deployment/ios#review-xcode-project-settings)。保留 `Runner/Runner.entitlements`，不要把个人签名材料提交到 Git。
-2. 联调使用独立测试 Bundle ID，正式版本保持自己的稳定 ID。当前版本按家庭同步已有物品，暂不支持换家庭、删除物品和撤销设备。不要用同一份本机库在测试家庭与正式家庭之间切换。
-3. 用数据线连接 iPhone，解锁并信任这台 Mac，按系统提示开启开发者模式。Xcode 选择可用的 iPhone 运行。也可从 `apps/client` 执行 `flutter devices`，再用 `flutter run --release -d <设备ID>` 安装签名版。验收重开时使用可独立启动的 Release 版本，并核对设备上的图标和名称。
+私有仓库的 `client-ios.yml` 只按需执行，`simulator=true` 会额外在模拟器中启动应用、检查 SQLite 初始化和 WebKit 页面恢复。流程不使用个人签名，不发布产物。桌面安装器的命令、证书选择、版本校验和回执测试使用模拟输入，不代替真机验收。
 
 ## 实机验收顺序
 

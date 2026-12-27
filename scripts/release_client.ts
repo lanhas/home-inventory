@@ -91,7 +91,11 @@ function decode(encoded: string, size: number): Buffer {
   return bytes;
 }
 
-function verifySignature(key: string, bytes: Buffer, signature: string): void {
+export function verifySignature(
+  key: string,
+  bytes: Buffer,
+  signature: string,
+): void {
   const publicKey = createPublicKey({
     format: "jwk",
     key: {
@@ -319,7 +323,12 @@ function sign(path: string) {
   return text("go", "run", "scripts/release/main.go", "sign", path);
 }
 
-function stage(release: Config, notes: string, ios_url?: string) {
+function stage(
+  release: Config,
+  notes: string,
+  ios_url?: string,
+  source_commit?: string,
+) {
   ensure(
     notes.length > 0 && notes.length <= 4000,
     "Expected 1-4000 UTF-16 code units of notes",
@@ -349,6 +358,9 @@ function stage(release: Config, notes: string, ios_url?: string) {
       build,
       notes,
       ios_url: ios_url ?? null,
+      // Only a clean, published main commit may be built by the Mac's private
+      // iPhone installer. Include its identity inside the signed manifest.
+      source_commit,
       assets,
     };
     const path = join(folder, manifest);
@@ -583,7 +595,7 @@ function main() {
   if (head) beforePublish(release);
   if (values["windows-run"]) fetchWindows(values["windows-run"]);
   const notes = readFileSync(join(root, "release", tag + ".md"), "utf8").trim();
-  const folder = stage(release, notes, values["ios-url"]);
+  const folder = stage(release, notes, values["ios-url"], head);
   if (!head) return;
   // Fetching the artifacts and preparing packages can take minutes. Repeat the
   // source check before creating any GitHub object.

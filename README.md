@@ -4,7 +4,7 @@
 
 主应用用 TypeScript 和 React 编写，在 Mac、Windows 和 iPhone 工程中共用。页面和逻辑随安装包离线加载。SQLite、相机、系统凭据、局域网同步和安装更新仍由本机服务处理。[查看 0.4.0 代码结构和构建步骤](docs/typescript.md)。
 
-Windows 首次安装请完整解压 `jiayou-windows-x64.zip` 到独立的可写目录并运行 `home_inventory.exe`。Mac 使用 `jiayou-macos-arm64.zip`。已有 0.3.0 的桌面端可点「检查更新」。原家庭主机和数据库无需调整。iPhone 仍待签名与分发。
+Windows 首次安装请完整解压 `jiayou-windows-x64.zip` 到独立的可写目录并运行 `home_inventory.exe`。Mac 使用 `jiayou-macos-arm64.zip`。已有 0.3.0 的桌面端可点「检查更新」。原家庭主机和数据库无需调整。iPhone 可用自己的 Apple 账户从 Mac 签名安装。以后双击 [安装或更新家有.command](packaging/ios/安装或更新家有.command) 检查正式版并覆盖安装，详见 [iPhone 首次设置](docs/ios-handoff.md)。
 
 **库存与搭配**　[核对 Mac 与 Windows 同步、使用衣橱搭配](docs/phase-2.md)　·　[Windows 只读统计脚本](scripts/check_sync.py)
 

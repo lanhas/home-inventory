@@ -68,6 +68,8 @@ function verifyWeb() {
     "--experimental-strip-types",
     "--test",
     "scripts/release/client.test.ts",
+    "scripts/release/iphone.test.ts",
+    "scripts/release/iphone-update.test.ts",
   ]);
 }
 
