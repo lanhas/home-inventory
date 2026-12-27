@@ -4,11 +4,13 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import 'controller.dart';
 import 'data/store.dart';
+import 'question_model.dart';
 import 'sync.dart' show SyncFailure;
 import 'updates/config.dart';
 import 'updates/github.dart';
@@ -24,9 +26,16 @@ class InventoryBridge {
   static const channel = MethodChannel('app.jiayou/web');
   final LocalHome home;
   final PickPhoto picker;
+  final _model = QueryModel(
+    const FlutterSecureStorage(
+      mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+    ),
+  );
+  bool _modelEnabled = false;
+  bool _savingModel = false;
   final void Function(String) send;
   late final updates = UpdateSession(
-    busy: () => home.busy || _writing || _selecting,
+    busy: () => home.busy || _writing || _selecting || _savingModel,
     progress: (count) => _emit({'type': 'progress', 'received': count}),
   );
   ({String ticket, String path})? _choice;
@@ -60,6 +69,8 @@ class InventoryBridge {
   };
 
   Json _snapshot() => {
+    'preferences': home.preferences,
+    'modelEnabled': _modelEnabled,
     'items': [
       for (final item in home.items)
         {
@@ -148,8 +159,45 @@ class InventoryBridge {
   Future<Object?> _dispatch(String method, Json args) async {
     switch (method) {
       case 'snapshot':
+        // A temporarily locked credential store must not block opening an
+        // offline inventory. An explicit model settings request reports errors.
+        try {
+          _modelEnabled = (await _model.settings())['enabled'] == true;
+        } catch (_) {
+          _modelEnabled = false;
+        }
         _ready = true;
         return _snapshot();
+      case 'savePreferences':
+        home.savePreferences(args);
+        return null;
+      case 'modelSettings':
+        return _model.settings();
+      case 'saveModel':
+      case 'clearModel':
+        if (_savingModel) throw const FormatException('正在保存模型设置，请稍候。');
+        _savingModel = true;
+        try {
+          Json? settings;
+          if (method == 'clearModel') {
+            await _model.clear();
+          } else {
+            settings = await _model.save(args);
+          }
+          _modelEnabled = settings?['enabled'] == true;
+          _publish();
+          return settings;
+        } finally {
+          _savingModel = false;
+        }
+      case 'testModel':
+        await _model.test(args);
+        return null;
+      case 'interpretQuestion':
+        if (_savingModel || !_modelEnabled) {
+          throw const FormatException('请在设置里启用问答模型。');
+        }
+        return _model.interpret(args['question'] as String);
       case 'photo':
         final hash = args['hash'] as String;
         if (hash.isEmpty ||

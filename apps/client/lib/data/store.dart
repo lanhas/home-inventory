@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 part 'item.dart';
 part 'media.dart';
 part 'outfit.dart';
+part 'preferences.dart';
 part 'revisions.dart';
 
 /// One durable local inventory for one household. The visible item may change
@@ -57,6 +58,7 @@ class ItemStore {
         }
         // Additive, device-only tables. Older v1 clients ignore these tables.
         db.execute(_outfitSchema);
+        db.execute(_preferencesSchema);
         _installRevisions(db);
       });
       return store;
@@ -67,6 +69,11 @@ class ItemStore {
   }
 
   Future<void> close() async => _db.dispose();
+
+  Map<String, dynamic> get preferences => _readPreferences(_db);
+
+  void savePreferences(Map<String, dynamic> values) =>
+      _transaction(() => _writePreferences(_db, values));
 
   void _transaction(void Function() write) {
     _db.execute('BEGIN IMMEDIATE');

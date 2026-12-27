@@ -110,6 +110,73 @@ void main() {
   Future<Json> photo() async =>
       (await invoke('selectPhoto', {'camera': false})) as Json;
 
+  test('偏好通过桥接按设备持久化，无效修改不写入，不产生物品同步操作', () async {
+    final initial = (await snapshot())['preferences'] as Json;
+    expect(initial['startPage'], 'ask');
+    expect(initial['autoSync'], isTrue);
+    final changes = {
+      'startPage': 'places',
+      'view': 'list',
+      'quickCategories': ['衣橱', '工具维修'],
+      'defaultLocation': '卧室 / 斗柜',
+      'autoSync': false,
+    };
+    await invoke('savePreferences', changes);
+    final saved = events[events.length - 2];
+    expect(saved['type'], 'state');
+    expect(saved['state']['preferences'], {...initial, ...changes});
+    await invoke('savePreferences', {
+      'view': 'grid',
+      'defaultCategory': '未定义',
+    }, '分类');
+    close();
+    await open();
+    final reopened = await snapshot();
+    expect(reopened['preferences'], {...initial, ...changes});
+    expect(reopened['items'], isEmpty);
+    expect(home.store.pending(), isEmpty);
+    expect(home.store.cursor, 0);
+  });
+
+  test('模型凭据只进本机凭据服务，重开保留启用状态，禁用和清除后拒绝发送', () async {
+    expect((await snapshot())['modelEnabled'], isFalse);
+    await invoke('interpretQuestion', {'question': '围巾在哪'}, '启用');
+    final model = {
+      'baseUrl': 'https://model.invalid/v1',
+      'model': 'local-query',
+      'enabled': true,
+    };
+    const fakeKey = 'fixture-model-secret';
+    expect(await invoke('saveModel', {...model, 'key': fakeKey}), {
+      ...model,
+      'hasKey': true,
+    });
+    expect(events[events.length - 2]['state']['modelEnabled'], isTrue);
+    expect(jsonEncode(events), isNot(contains(fakeKey)));
+    close();
+    await open();
+    final state = await snapshot();
+    expect(state['modelEnabled'], isTrue);
+    expect(jsonEncode(state), isNot(contains('model.invalid')));
+    expect(await invoke('modelSettings'), {...model, 'hasKey': true});
+    expect(await invoke('saveModel', {...model, 'enabled': false}), {
+      ...model,
+      'enabled': false,
+      'hasKey': true,
+    });
+    await invoke('interpretQuestion', {'question': '围巾在哪里'}, '启用');
+    await invoke('clearModel');
+    expect((await snapshot())['modelEnabled'], isFalse);
+    expect(await invoke('modelSettings'), {
+      'enabled': false,
+      'model': '',
+      'baseUrl': '',
+      'hasKey': false,
+    });
+    expect(jsonEncode(events), isNot(contains(fakeKey)));
+    expect(home.store.pending(), isEmpty);
+  });
+
   test('绑定恢复只传平台和主机地址，不向视图传库路径、令牌、指纹或操作标识', () async {
     home.store.bind('private-family', 'private-epoch');
     await invoke('add', _draft);

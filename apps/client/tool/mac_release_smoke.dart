@@ -147,6 +147,11 @@ Future<void> main() async {
       step = mode;
       if (mode == 'pair') {
         _check(!client.paired && client.items.isEmpty, 'not empty');
+        client.savePreferences({
+          'view': 'list',
+          'showRecent': false,
+          'defaultLocation': _location,
+        });
         // The single-use invitation comes over a pipe, never argv or logs.
         final code = stdin.readLineSync(encoding: utf8) ?? '';
         _check(code.startsWith('jia1.'), 'bad invitation');
@@ -175,6 +180,12 @@ Future<void> main() async {
         _check(await vault.read(key: _bindingKey) != null, 'missing binding');
       } else {
         _check(client.paired && client.address == url, 'restore');
+        _check(
+          client.preferences['view'] == 'list' &&
+              client.preferences['showRecent'] == false &&
+              client.preferences['defaultLocation'] == _location,
+          'device preferences did not survive relaunch',
+        );
         await _waitFor(() => !client.busy);
         if (phase != 'replay') _check(!client.online, 'expected offline');
         if (mode == 'offline-edit') {
