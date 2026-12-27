@@ -1,0 +1,42 @@
+name: Windows 0.3.0 to 0.4.0 release handoff
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  handoff:
+    if: github.repository == 'lanhas/home-inventory' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.19.0'
+          package-manager-cache: false
+      - name: Download both published releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($tag in @('v0.3.0', 'v0.4.0')) {
+            $metadata = gh release view $tag -R lanhas/home-inventory --json tagName,isDraft,isPrerelease
+            if ($LASTEXITCODE) { throw "Cannot read $tag" }
+            $release = $metadata | ConvertFrom-Json
+            if ($release.tagName -cne $tag -or $release.isDraft -or $release.isPrerelease) {
+              throw "Expected a published stable release for $tag"
+            }
+            $dir = Join-Path $env:RUNNER_TEMP $tag
+            gh release download $tag -R lanhas/home-inventory --dir $dir --pattern jiayou-windows-x64.zip --pattern jiayou-update.json --pattern jiayou-update.json.sig
+            if ($LASTEXITCODE) { throw "Cannot download $tag" }
+          }
+      - name: Verify signatures, start the old client and exercise its actual updater
+        shell: pwsh
+        env:
+          JIAYOU_RUNNER: ${{ runner.environment }}
+        run: node --experimental-strip-types scripts/check_windows_handoff.ts
