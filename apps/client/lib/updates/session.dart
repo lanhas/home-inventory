@@ -8,7 +8,7 @@ import 'platform.dart';
 import 'release.dart';
 
 /// Only the summary and download count cross into the TypeScript UI. The
-/// verified release, package path, Apple URL and stored credentials stay here.
+/// verified release, package path and Apple URL stay here.
 class UpdateSession {
   UpdateSession({
     required this.busy,
@@ -84,19 +84,13 @@ class UpdateSession {
     try {
       switch (method) {
         case 'updateAccess':
-          final token = await _platform.readAccess();
+          final exists = await _platform.hasLegacyAccess();
           _ensureActive();
-          return token != null && token.isNotEmpty;
+          return exists;
         case 'saveAccess':
-          final raw = args['token'];
-          if (args.length != 1 || raw is! String) throw _invalid;
-          final token = raw.trim();
-          if (raw.isNotEmpty && !RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(token)) {
-            throw const UpdateError('GitHub 访问令牌格式不正确，请检查后重试');
-          }
-          await _clear();
-          _ensureActive();
-          await _platform.saveAccess(token);
+          // The old RPC now accepts only an explicit erase request.
+          if (args.length != 1 || args['token'] != '') throw _invalid;
+          await _platform.removeLegacyAccess();
           return null;
         case 'checkUpdate':
           return await _check();
@@ -136,12 +130,7 @@ class UpdateSession {
   Future<Object?> _check() async {
     await _clear();
     _ensureActive();
-    final token = await _platform.readAccess();
-    _ensureActive();
-    if (token == null || token.isEmpty) {
-      throw const UpdateError('请先配置 GitHub 只读授权。');
-    }
-    final source = _source = _platform.source(token);
+    final source = _source = _platform.source();
     try {
       final checker = _checker = _platform.checker(source);
       final offer = await checker.check();

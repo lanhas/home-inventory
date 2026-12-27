@@ -18,7 +18,7 @@ export interface MountOptions {
   paired?: boolean;
   personalInstall?: boolean;
   failFirstEdit?: boolean;
-  authorized?: boolean;
+  legacyAccess?: boolean;
   offer?: "available" | "current" | "testflight" | "appstore" | "failed";
 }
 
@@ -107,8 +107,8 @@ function initialState(options: MountOptions): Snapshot {
   return {
     preferences: { ...defaultPreferences, ...options.preferences },
     modelEnabled: false,
-    version: "0.4.0",
-    build: 4,
+    version: "0.5.0",
+    build: 5,
     personalInstall: options.personalInstall ?? false,
     platform:
       options.personalInstall ||
@@ -138,7 +138,7 @@ function initialState(options: MountOptions): Snapshot {
 export async function mount(page: Page, options: MountOptions = {}) {
   await page.addInitScript(
     ({ state, options }) => {
-      let authorized = options.authorized ?? options.offer !== undefined;
+      let legacyAccess = options.legacyAccess ?? false;
       const blankModel: ModelSettingsData = {
         baseUrl: "",
         model: "",
@@ -408,26 +408,19 @@ export async function mount(page: Page, options: MountOptions = {}) {
               ).size,
             };
           case "updateAccess":
-            return authorized;
+            return legacyAccess;
           case "saveAccess":
-            if (
-              request.args.token &&
-              !/^[A-Za-z0-9._-]+$/.test(request.args.token.trim())
-            ) {
-              throw new Error("GitHub 访问令牌格式不正确，请检查后重试");
-            }
-            authorized = request.args.token.trim().length > 0;
-            clearUpdate();
+            if (request.args.token !== "") throw new Error("更新请求格式错误");
+            legacyAccess = false;
             return null;
           case "checkUpdate":
             clearUpdate();
-            if (!authorized) throw new Error("请先配置 GitHub 只读授权。");
             if (options.offer === "failed")
               throw new Error("更新签名验证失败，已停止更新。");
             if (options.offer === "current") return null;
             available = {
-              version: "0.4.1",
-              build: 5,
+              version: "0.5.1",
+              build: 6,
               notes: "改善物品查找与照片预览",
               size: state.platform === "ios" ? 0 : 12 * 1024 * 1024,
               store:

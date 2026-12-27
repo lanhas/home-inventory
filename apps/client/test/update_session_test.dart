@@ -82,19 +82,23 @@ class _Platform extends Fake implements UpdatePlatform {
   Completer<Directory>? creating;
   final installs = <(Release, File?)>[];
 
-  @override
-  Future<String?> readAccess() async => access;
+  int legacyChecks = 0;
+  int removals = 0;
 
   @override
-  Future<void> saveAccess(String token) async {
-    access = token.isEmpty ? null : token;
+  Future<bool> hasLegacyAccess() async {
+    legacyChecks++;
+    return access != null;
   }
 
   @override
-  ReleaseSource source(String token) {
-    expect(token, access);
-    return _Source(feed);
+  Future<void> removeLegacyAccess() async {
+    removals++;
+    access = null;
   }
+
+  @override
+  ReleaseSource source() => _Source(feed);
 
   @override
   ReleaseChecker checker(ReleaseSource source) {
@@ -144,14 +148,8 @@ void main() {
     expect(await call, isNull);
   }
 
-  test('授权只返回是否已保存，清除授权后不能继续使用旧检查结果', () async {
+  test('首装无授权也可检查并下载，公开更新不访问凭据库', () async {
     platform.access = null;
-    expect(await invoke('updateAccess'), false);
-    await expectLater(invoke('checkUpdate'), rejected('授权'));
-    expect(platform.feed.checks, 0);
-    await invoke('saveAccess', {'token': '  mock-value  '});
-    expect(platform.access, 'mock-value');
-    expect(await invoke('updateAccess'), true);
     expect(await invoke('checkUpdate'), {
       'version': _desktop.version,
       'build': _desktop.build,
@@ -160,14 +158,26 @@ void main() {
       'store': null,
     });
     await download();
-    await invoke('saveAccess', {'token': ''});
-    expect(platform.folder!.discarded, true);
-    expect(await invoke('updateAccess'), false);
-    await expectLater(invoke('install'), rejected('下载'));
-    expect(platform.installs, isEmpty);
+    expect(platform.legacyChecks, 0);
+    expect(platform.removals, 0);
   });
 
-  test('更新只接受固定请求，拒绝界面传入文件、网址和无效令牌', () async {
+  test('旧版授权不会用于更新，只有显式清理才移除且不影响已校验的包', () async {
+    await invoke('checkUpdate');
+    await download();
+    expect(platform.legacyChecks, 0);
+    expect(platform.removals, 0);
+    expect(platform.access, 'test-only');
+    expect(await invoke('updateAccess'), true);
+    await invoke('saveAccess', {'token': ''});
+    expect(platform.removals, 1);
+    expect(await invoke('updateAccess'), false);
+    expect(platform.folder!.discarded, false);
+    await invoke('install');
+    expect(platform.installs.single, (_desktop, platform.feed.archive));
+  });
+
+  test('更新只接受固定请求，拒绝界面传入文件、网址和任何非空令牌', () async {
     for (final method in [
       'install',
       'checkUpdate',
@@ -181,6 +191,10 @@ void main() {
       );
     }
     await expectLater(invoke('other'), rejected('格式'));
+    await expectLater(
+      invoke('saveAccess', {'token': 'valid-format'}),
+      rejected('格式'),
+    );
     await expectLater(invoke('saveAccess', {'token': 42}), rejected('格式'));
     await expectLater(
       invoke('saveAccess', {'token': 'a', 'url': 'another'}),

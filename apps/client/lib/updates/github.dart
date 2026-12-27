@@ -28,11 +28,9 @@ class UpdateError implements Exception {
   String toString() => message;
 }
 
-/// Release metadata supplies integer asset IDs only. Requests containing a
-/// credential are constructed locally and never follow HTTP redirects.
+/// Public GitHub Releases only. There is no credential input for metadata,
+/// manifest, archive or CDN requests. Only integer asset IDs come from GitHub.
 class GitHubReleases implements ReleaseSource {
-  GitHubReleases(String token) : _token = token.trim();
-
   static const _repo = '/repos/lanhas/home-inventory/releases';
   static const _cdn = {
     'release-assets.githubusercontent.com',
@@ -41,7 +39,6 @@ class GitHubReleases implements ReleaseSource {
   static const _timeout = Duration(seconds: 25);
   static const _cancelled = UpdateError('更新已取消');
   static const _badRelease = UpdateError('版本信息不完整，请稍后重试');
-  final String _token;
   final _clients = <HttpClient>{};
   bool _closed = false;
 
@@ -159,9 +156,6 @@ class GitHubReleases implements ReleaseSource {
     Future<T> Function(Stream<List<int>>) consume,
   ) async {
     if (assetId != null && assetId <= 0) throw _badRelease;
-    if (_token.isNotEmpty && !RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(_token)) {
-      throw const UpdateError('GitHub 访问令牌格式不正确，请检查后重试');
-    }
     for (var attempt = 0; ; attempt++) {
       _checkOpen();
       final client = HttpClient()
@@ -210,9 +204,6 @@ class GitHubReleases implements ReleaseSource {
           ? 'application/vnd.github+json'
           : 'application/octet-stream',
     );
-    if (_token.isNotEmpty) {
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
-    }
     var response = await request.close().timeout(_timeout);
     if (response.statusCode == 302 && assetId != null) {
       final location = Uri.tryParse(
@@ -238,9 +229,9 @@ class GitHubReleases implements ReleaseSource {
     if (code == 200) return response;
     if (code == 408 || code >= 500) throw const HttpException('Try again');
     throw UpdateError(switch (code) {
-      401 => 'GitHub 授权已失效，请更新访问令牌',
-      403 || 429 => 'GitHub 暂时限制访问，请检查仓库读取权限或稍后重试',
-      404 when assetId == null => '未找到正式发布版本，或尚未获得私有仓库的读取权限',
+      401 => '暂时无法访问 GitHub 公开版本，请稍后重试',
+      403 || 429 => 'GitHub 暂时限制访问，请稍后重试',
+      404 when assetId == null => '未找到公开的正式版本，请稍后重试',
       404 => '更新文件不存在，请重新检查更新',
       _ => '无法获取更新（HTTP $code）',
     });

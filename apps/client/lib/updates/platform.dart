@@ -15,8 +15,8 @@ bool get personalIOSInstall =>
     Platform.isIOS &&
     const bool.fromEnvironment('JIAYOU_IOS_PERSONAL', defaultValue: true);
 
-/// Keep release credentials separate from the household pairing. No update
-/// method needs access to LocalHome, its database or its media directory.
+/// The former private-release credential is accessible only for explicit
+/// cleanup. Public update checks work even if the credential store is locked.
 class UpdatePlatform {
   static const _key = 'jiayou_github_releases_v1';
   static const _storage = FlutterSecureStorage(
@@ -30,19 +30,15 @@ class UpdatePlatform {
     throw const UpdateError('暂不支持本机平台。');
   }
 
-  Future<String?> readAccess() => _storage.read(key: _key);
-  Future<void> saveAccess(String token) async {
-    if (token.isEmpty) {
-      await _storage.delete(key: _key);
-    } else {
-      await _storage.write(key: _key, value: token);
-    }
-    if ((await readAccess() ?? '') != token) {
-      throw const UpdateError('无法保存更新授权，请检查系统凭据权限。');
+  Future<bool> hasLegacyAccess() => _storage.containsKey(key: _key);
+  Future<void> removeLegacyAccess() async {
+    await _storage.delete(key: _key);
+    if (await hasLegacyAccess()) {
+      throw const UpdateError('无法移除旧版更新授权，请检查系统凭据权限。');
     }
   }
 
-  ReleaseSource source(String token) => GitHubReleases(token);
+  ReleaseSource source() => GitHubReleases();
   ReleaseChecker checker(ReleaseSource source) =>
       ReleaseChecker(source, target);
 

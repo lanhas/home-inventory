@@ -12,7 +12,6 @@ import { bridge, Dialog, ErrorNotice, useHome } from "./common";
 type Stage =
   | "personal"
   | "checking"
-  | "access"
   | "current"
   | "available"
   | "downloading"
@@ -41,12 +40,81 @@ function PersonalInstructions() {
   );
 }
 
+function LegacyAccess({ back }: { back: () => void }) {
+  const [exists, setExists] = useState<boolean | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    bridge
+      .invoke("updateAccess", null)
+      .then(setExists, (e) => setError(problem(e)));
+  }, []);
+  const remove = async () => {
+    setRemoving(true);
+    setError("");
+    try {
+      await bridge.invoke("saveAccess", { token: "" });
+      setExists(false);
+    } catch (e) {
+      setError(problem(e));
+    } finally {
+      setRemoving(false);
+    }
+  };
+  return (
+    <Dialog
+      title="旧版更新授权"
+      close={back}
+      locked={removing || (exists === null && !error)}
+    >
+      <div className="stack">
+        <p>
+          家有已改用 GitHub
+          公开版本。检查和下载更新均为匿名访问，不会使用旧授权。
+        </p>
+        {exists === true && (
+          <p className="subtle">
+            仅移除本机保存的更新授权，不影响家庭主机配对和问答模型，也不会撤销
+            GitHub 上的令牌。
+          </p>
+        )}
+        {exists === false && (
+          <p className="hint-panel" role="status">
+            本机没有保存旧版更新授权。
+          </p>
+        )}
+        {exists === null && !error && (
+          <p className="subtle">正在检查本机授权…</p>
+        )}
+        <ErrorNotice text={error} />
+        <div className="end">
+          <button
+            className="plain"
+            disabled={removing || (exists === null && !error)}
+            onClick={back}
+          >
+            返回
+          </button>
+          {exists && (
+            <button
+              className="destructive"
+              disabled={removing}
+              onClick={() => void remove()}
+            >
+              {removing ? "正在移除…" : "移除旧授权"}
+            </button>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 export function Updates({ close }: { close: () => void }) {
   const home = useHome();
   const personal = home.platform === "ios" && home.personalInstall;
   const [stage, setStage] = useState<Stage>(personal ? "personal" : "checking");
-  const [saved, setSaved] = useState(false);
-  const [token, setToken] = useState("");
+  const [legacy, setLegacy] = useState(false);
   const [release, setRelease] = useState<AvailableUpdate | null>(null);
   const [error, setError] = useState("");
   const [received, setReceived] = useState(0);
@@ -59,7 +127,6 @@ export function Updates({ close }: { close: () => void }) {
   const heading: Record<Stage, string> = {
     personal: "更新与续签",
     checking: "正在检查更新…",
-    access: "检查更新",
     current: "已是最新版本",
     available: "发现新版本 " + (release?.version || ""),
     downloading: "正在下载更新",
@@ -68,24 +135,13 @@ export function Updates({ close }: { close: () => void }) {
     failed: "更新未完成",
     cancelling: "正在取消…",
   };
-  const check = async (access?: string) => {
+  const check = async () => {
     setError("");
     setRelease(null);
     setStage("checking");
     try {
-      if (access !== undefined) {
-        setToken("");
-        await bridge.invoke("saveAccess", { token: access });
-      }
-      if (closing.current) return;
-      const configured = await bridge.invoke("updateAccess", null);
-      if (closing.current) return;
-      setSaved(configured);
-      if (!configured) {
-        setStage("access");
-        return;
-      }
       const offer = await bridge.invoke("checkUpdate", null);
+      if (closing.current) return;
       setRelease(offer);
       setStage(offer ? "available" : "current");
     } catch (e) {
@@ -96,8 +152,7 @@ export function Updates({ close }: { close: () => void }) {
     }
   };
   useEffect(() => {
-    // The Mac handles personal updates. Only a separate user action may
-    // consult the iPhone's release credentials and check the signed manifest.
+    // Opening the personal install guide must not trigger a network check.
     if (personal) return;
     const stop = bridge.watch((event) => {
       if (event.type === "progress") setReceived(event.received);
@@ -150,6 +205,7 @@ export function Updates({ close }: { close: () => void }) {
       setError(problem(e));
     }
   };
+  if (legacy) return <LegacyAccess back={() => setLegacy(false)} />;
   return (
     <Dialog title={heading[stage]} close={() => void cancel()} locked={busy}>
       <div className="stack">
@@ -166,7 +222,7 @@ export function Updates({ close }: { close: () => void }) {
             <div className="subtle">
               当前版本 {home.version} · 构建 {home.build}
             </div>
-            {release && stage !== "access" && (
+            {release && (
               <div className="subtle">
                 新版本 {release.version}
                 {release.size > 0 ? " · " + mb(release.size) : ""}
@@ -174,64 +230,12 @@ export function Updates({ close }: { close: () => void }) {
             )}
           </div>
         </div>
-        {personal && !busy && stage !== "access" && <PersonalInstructions />}
+        {personal && !busy && <PersonalInstructions />}
         {stage === "personal" && (
           <button className="secondary" onClick={() => void check()}>
             <RefreshCw size={16} />
             在本机检查版本
           </button>
-        )}
-        {stage === "access" && (
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void check(token.trim());
-            }}
-          >
-            <strong>{personal ? "在本机检查版本" : "连接私有发布库"}</strong>
-            <span className="subtle">
-              {personal &&
-                "通过 Mac 更新或续签，无需在手机上授权。仅在本机查版本时需要以下令牌。"}
-              首次使用请在 GitHub 创建仅限 lanhas/home-inventory
-              的细粒度令牌，将 Contents 设为只读。授权只保存在本机系统凭据库中。
-            </span>
-            <label>
-              GitHub 只读令牌
-              <input
-                value={token}
-                autoComplete="off"
-                spellCheck={false}
-                type="password"
-                onChange={(e) => setToken(e.currentTarget.value)}
-              />
-            </label>
-            <button className="primary" disabled={!token.trim()}>
-              保存并检查更新
-            </button>
-            {saved && (
-              <button
-                type="button"
-                className="link"
-                onClick={() => void check("")}
-              >
-                移除本机更新授权
-              </button>
-            )}
-            {personal && (
-              <button
-                type="button"
-                className="plain"
-                onClick={() => {
-                  setToken("");
-                  setRelease(null);
-                  setStage("personal");
-                }}
-              >
-                返回 Mac 更新说明
-              </button>
-            )}
-          </form>
         )}
         {busy && (
           <>
@@ -304,17 +308,13 @@ export function Updates({ close }: { close: () => void }) {
             )}
           </>
         )}
-        {!busy && stage !== "personal" && stage !== "access" && (
-          <button
-            className="link"
-            onClick={() => {
-              setError("");
-              setToken("");
-              setStage("access");
-            }}
-          >
-            管理更新授权
-          </button>
+        {!busy && stage !== "personal" && (
+          <div className="between wrap">
+            <span className="subtle">匿名访问 GitHub 公开版本</span>
+            <button className="link" onClick={() => setLegacy(true)}>
+              旧版更新授权
+            </button>
+          </div>
         )}
       </div>
     </Dialog>

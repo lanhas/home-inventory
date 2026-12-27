@@ -32,12 +32,11 @@ const _token = 'dummy_test';
 
 Future<void> _local(
   void Function(HttpRequest) handle,
-  Future<void> Function(GitHubReleases, List<Uri>) run, {
-  String token = _token,
-}) async {
+  Future<void> Function(GitHubReleases, List<Uri>) run,
+) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   final requests = <Uri>[];
-  final source = GitHubReleases(token);
+  final source = GitHubReleases();
   final clients = [HttpClient(), HttpClient(), HttpClient()];
   server.listen((request) async {
     handle(request);
@@ -78,14 +77,14 @@ Matcher _error(String text) => throwsA(
 );
 
 void main() {
-  test('只读取已正式发布的资产编号，忽略服务器给出的 URL', () async {
+  test('匿名读取正式发布的资产编号，忽略服务器给出的 URL', () async {
     await _local(
       (request) {
         expect(
           request.uri.path,
           '/repos/lanhas/home-inventory/releases/latest',
         );
-        expect(request.headers.value('authorization'), 'Bearer $_token');
+        expect(request.headers.value('authorization'), isNull);
         expect(request.headers.value('accept'), 'application/vnd.github+json');
         request.response.write(
           jsonEncode({
@@ -113,7 +112,7 @@ void main() {
     );
   });
 
-  test('拒绝草稿、预发布、重名资产和非 JSON 响应，不显示私有仓库内容', () async {
+  test('拒绝草稿、预发布、重名资产和非 JSON 响应，不显示原始响应', () async {
     const release = {
       'tag_name': 'v0.3.0',
       'draft': false,
@@ -145,18 +144,18 @@ void main() {
         request.response.statusCode = 404;
       },
       (source, urls) async {
-        await expectLater(source.latest(), _error('读取权限'));
+        await expectLater(source.latest(), _error('未找到公开的正式版本'));
         expect(urls, hasLength(1));
       },
     );
   });
 
-  test('资产 302 后不向 CDN 发送凭据，报告字节进度并保留完整文件', () async {
+  test('资产与 302 后的 CDN 都不发送凭据，报告字节进度并保留完整文件', () async {
     final file = _freshFile();
     await _local(
       (request) {
         if (request.uri.path == _asset) {
-          expect(request.headers.value('authorization'), 'Bearer $_token');
+          expect(request.headers.value('authorization'), isNull);
           expect(request.headers.value('accept'), 'application/octet-stream');
           request.response.statusCode = 302;
           request.response.headers.set('location', _cdn);
@@ -226,7 +225,6 @@ void main() {
         expect(await source.small(42), [7, 8]);
         expect(urls, hasLength(2));
       },
-      token: '',
     );
   });
 
@@ -253,10 +251,25 @@ void main() {
         request.response.write('private $_token');
       },
       (source, urls) async {
-        await expectLater(source.latest(), _error('授权'));
+        await expectLater(source.latest(), _error('公开版本'));
         expect(urls, hasLength(1));
       },
     );
+  });
+
+  test('公开接口限流时提示稍后重试，不请求授权或自动重试', () async {
+    for (final code in [403, 429]) {
+      await _local(
+        (request) {
+          expect(request.headers.value('authorization'), isNull);
+          request.response.statusCode = code;
+        },
+        (source, urls) async {
+          await expectLater(source.latest(), _error('稍后重试'));
+          expect(urls, hasLength(1));
+        },
+      );
+    }
   });
 
   test('取消清理半成品，目标冲突不覆盖原有文件', () async {
