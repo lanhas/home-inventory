@@ -117,6 +117,11 @@ test("启动偏好从首帧生效，家庭主机、手动同步、更新入口�
   await button(page, "设置").click();
   await toggle(page, "自动同步").click();
   await expect(toggle(page, "自动同步")).not.toBeChecked();
+  await button(page, "返回").click();
+  await button(page, "新增物品").click();
+  await expect(page.getByRole("dialog")).toContainText("需手动同步");
+  await button(page, "关闭").click();
+  await button(page, "设置").click();
   await button(page, "家庭主机").click();
   await button(page, "立即同步").click();
   await button(page, "关闭").click();

@@ -302,7 +302,7 @@ export function ItemEditor({
   close: () => void;
   done: (id: string, name: string) => void;
 }) {
-  const { items, outfits } = useHome();
+  const { items, outfits, preferences } = useHome();
   // The original belongs to the open form. A snapshot must never replace its
   // fields or silently advance its edit key while the user is typing.
   const [original, setOriginal] = useState(
@@ -508,7 +508,11 @@ export function ItemEditor({
                 取消
               </button>
             ) : (
-              <span className="subtle">先保存在本机，联网后同步</span>
+              <span className="subtle">
+                {preferences.autoSync
+                  ? "先保存在本机，联网后同步"
+                  : "保存在本机，需手动同步"}
+              </span>
             )}
             <button
               type="submit"
