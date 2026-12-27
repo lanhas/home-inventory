@@ -1,6 +1,47 @@
 import type { Item, Outfit, Draft } from "./inventory";
 
+export interface Preferences {
+  startPage: "ask" | "items" | "categories" | "places" | "outfits";
+  sort: "added" | "purchased" | "name";
+  view: "grid" | "list";
+  showRecent: boolean;
+  quickCategories: string[];
+  defaultCategory: string;
+  defaultLocation: string;
+  autoSync: boolean;
+}
+
+export const defaultPreferences: Preferences = {
+  startPage: "ask",
+  sort: "added",
+  view: "grid",
+  showRecent: true,
+  quickCategories: [
+    "衣橱",
+    "食品饮料",
+    "日用清洁",
+    "家用电器",
+    "花草园艺",
+    "数码办公",
+  ],
+  defaultCategory: "其他物品",
+  defaultLocation: "",
+  autoSync: true,
+};
+
+export interface ModelSettingsData {
+  baseUrl: string;
+  model: string;
+  enabled: boolean;
+  hasKey: boolean;
+}
+export type ModelDraft = Omit<ModelSettingsData, "hasKey"> & {
+  key?: string | null;
+};
+
 export interface Snapshot {
+  preferences: Preferences;
+  modelEnabled: boolean;
   items: Item[];
   outfits: Outfit[];
   paired: boolean;
@@ -33,13 +74,32 @@ export interface AvailableUpdate {
 // arbitrary URLs, SQL statements or executable commands cross this boundary.
 export interface Routes {
   snapshot: [null, Snapshot];
+  savePreferences: [Partial<Preferences>, null];
+  modelSettings: [null, ModelSettingsData];
+  saveModel: [ModelDraft, ModelSettingsData];
+  clearModel: [null, null];
+  testModel: [ModelDraft, null];
+  interpretQuestion: [{ question: string }, string];
   selectPhoto: [
     { camera: boolean },
     { ticket: string; preview: string } | null,
   ];
   discardPhoto: [{ ticket: string }, null];
   photo: [{ hash: string; full: boolean }, string];
-  add: [Draft & { ticket: string | null }, null];
+  add: [Draft & { ticket: string | null }, string];
+  edit: [
+    Draft & {
+      id: string;
+      expectedKey: string;
+      ticket: string | null;
+      removePhoto: boolean;
+    },
+    null,
+  ];
+  resolveConflict: [
+    { id: string; remoteKey: string; keepLocal: boolean },
+    null,
+  ];
   saveOutfit: [{ id: string | null; name: string; itemIds: string[] }, null];
   deleteOutfit: [{ id: string }, null];
   sync: [null, null];

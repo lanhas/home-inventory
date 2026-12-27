@@ -86,7 +86,17 @@ func (i item) valid() bool {
 	return err == nil && t.Year() > 0
 }
 
-func (h *Hub) create(ctx context.Context, device string, op operation) (receipt, error) {
+// These strings may be empty, but an edit must explicitly send them. Go's
+// zero values would otherwise turn missing/null fields into accidental clears.
+func completeEdit(raw []byte) bool {
+	var fields struct {
+		Item map[string]any `json:"item"`
+	}
+	return json.Unmarshal(raw, &fields) == nil && fields.Item["location"] != nil &&
+		fields.Item["purchased_on"] != nil && fields.Item["photo_hash"] != nil
+}
+
+func (h *Hub) apply(ctx context.Context, tx *sql.Tx, device string, op operation) (receipt, error) {
 	if op.FamilyID == "" || op.Epoch == "" || op.BaseRev == nil || !validID(op.OpID) || !op.Item.valid() {
 		return receipt{}, apiError{400, "invalid_operation"}
 	}
@@ -96,9 +106,6 @@ func (h *Hub) create(ctx context.Context, device string, op operation) (receipt,
 	if op.Epoch != h.epoch {
 		return receipt{}, apiError{409, "epoch_mismatch"}
 	}
-	if *op.BaseRev != 0 {
-		return receipt{}, apiError{409, "revision_conflict"}
-	}
 
 	// Hash the typed representation so reordered JSON keys, escapes and
 	// whitespace do not turn an otherwise identical retry into a new request.
@@ -107,11 +114,6 @@ func (h *Hub) create(ctx context.Context, device string, op operation) (receipt,
 		return receipt{}, err
 	}
 	hash := digest(canonical)
-	tx, err := h.db.BeginTx(ctx, nil)
-	if err != nil {
-		return receipt{}, err
-	}
-	defer tx.Rollback()
 
 	var prior receipt
 	var owner string
@@ -128,12 +130,21 @@ func (h *Hub) create(ctx context.Context, device string, op operation) (receipt,
 		return receipt{}, err
 	}
 
-	var exists bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM items WHERE id = ?)", op.Item.ID).Scan(&exists); err != nil {
+	// Check the live row only after looking up the receipt: a retry can
+	// legitimately arrive after other devices have edited the same item.
+	base := *op.BaseRev
+	var current int
+	var id, createdAt string
+	err = tx.QueryRowContext(ctx, "SELECT revision, id, json_extract(item_json,'$.created_at') FROM items WHERE id = ?", op.Item.ID).
+		Scan(&current, &id, &createdAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return receipt{}, err
 	}
-	if exists {
+	if base == 0 && current != 0 {
 		return receipt{}, apiError{409, "item_conflict"}
+	}
+	if base != current || (base > 0 && (id != op.Item.ID || createdAt != op.Item.CreatedAt)) {
+		return receipt{}, apiError{409, "revision_conflict"}
 	}
 	if photo := op.Item.PhotoHash; photo != "" {
 		var expected int64
@@ -159,30 +170,34 @@ func (h *Hub) create(ctx context.Context, device string, op operation) (receipt,
 	if err != nil {
 		return receipt{}, err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO items(id, revision, photo_hash, item_json) VALUES (?, 1, NULLIF(?,''), ?)",
-		op.Item.ID, op.Item.PhotoHash, string(snapshot)); err != nil {
-		return receipt{}, err
+	ack := receipt{OpID: op.OpID, Revision: base + 1}
+	if base == 0 {
+		_, err = tx.ExecContext(ctx, "INSERT INTO items(id, revision, photo_hash, item_json) VALUES (?, 1, NULLIF(?,''), ?)",
+			op.Item.ID, op.Item.PhotoHash, string(snapshot))
+	} else {
+		// BEGIN IMMEDIATE holds the write lock from version check to commit.
+		_, err = tx.ExecContext(ctx, "UPDATE items SET revision=?, photo_hash=NULLIF(?,''), item_json=? WHERE id=?",
+			ack.Revision, op.Item.PhotoHash, string(snapshot), op.Item.ID)
 	}
-	ack := receipt{OpID: op.OpID, Revision: 1}
-	err = tx.QueryRowContext(ctx, "INSERT INTO changelog(op_id,item_id,revision,item_json) VALUES (?,?,1,?) RETURNING seq",
-		op.OpID, op.Item.ID, string(snapshot)).Scan(&ack.Seq)
 	if err != nil {
 		return receipt{}, err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO op_receipts(op_id,device_id,request_hash,seq,revision) VALUES (?,?,?,?,1)",
-		op.OpID, device, hash, ack.Seq); err != nil {
+	err = tx.QueryRowContext(ctx, "INSERT INTO changelog(op_id,item_id,revision,item_json) VALUES (?,?,?,?) RETURNING seq",
+		op.OpID, op.Item.ID, ack.Revision, string(snapshot)).Scan(&ack.Seq)
+	if err != nil {
 		return receipt{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO op_receipts(op_id,device_id,request_hash,seq,revision) VALUES (?,?,?,?,?)",
+		op.OpID, device, hash, ack.Seq, ack.Revision); err != nil {
 		return receipt{}, err
 	}
 	return ack, nil
 }
 
-func (h *Hub) changes(ctx context.Context, after int64, limit int) (page, error) {
+func (h *Hub) changes(ctx context.Context, tx *sql.Tx, after int64, limit int) (page, error) {
 	p := page{FamilyID: h.familyID, Epoch: h.epoch, Changes: []change{}, NextSeq: after}
 	// Read one extra row in this same SQLite snapshot to derive has_more.
-	rows, err := h.db.QueryContext(ctx, "SELECT seq, op_id, revision, item_json FROM changelog WHERE seq > ? ORDER BY seq LIMIT ?", after, limit+1)
+	rows, err := tx.QueryContext(ctx, "SELECT seq, op_id, revision, item_json FROM changelog WHERE seq > ? ORDER BY seq LIMIT ?", after, limit+1)
 	if err != nil {
 		return page{}, err
 	}

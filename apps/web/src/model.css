@@ -1,0 +1,85 @@
+.model-form label {
+  gap: 6px;
+}
+
+.model-form .subtle {
+  margin-top: 6px;
+}
+
+.model-form .hint-panel {
+  padding-top: 10px;
+}
+
+.model-switch {
+  color: var(--pine);
+  width: 100%;
+  justify-content: flex-start;
+  font-weight: 600;
+  min-height: 38px;
+}
+
+.model-switch .pref-toggle {
+  margin-left: auto;
+}
+
+.model-form #model-key {
+  margin-top: 6px;
+}
+
+.model-clear {
+  color: var(--amber);
+  align-self: center;
+}
+
+.model-tested {
+  color: var(--pine);
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+
+.ask-actions .ask-model {
+  min-height: 36px;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  color: var(--pine);
+  background: var(--sage);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ask-actions .ask-model:disabled {
+  opacity: 0.7;
+}
+
+.ask-model + .ask-local {
+  margin-left: auto;
+}
+
+.ask-model ~ .ask-send {
+  margin-left: 0;
+}
+
+.ask-model-note {
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+  margin: 12px 4px 0;
+  padding-top: 10px;
+}
+
+@media (hover: hover) {
+  .ask-actions .ask-model:enabled:hover {
+    background: #d9e6d8;
+  }
+}
+
+@media (max-width: 380px) {
+  .ask-actions .ask-model {
+    padding: 6px 9px;
+  }
+  .ask-model + .ask-local svg,
+  .model-footer svg {
+    display: none;
+  }
+}

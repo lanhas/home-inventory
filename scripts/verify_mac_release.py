@@ -67,7 +67,7 @@ def run_client(binary, hub, work, run_id, port, mode, invite=None, lan_ip=None, 
     with subprocess.Popen([binary], env=env, stdin=subprocess.PIPE, bufsize=0,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         try:
-            if mode == "retry":
+            if mode in ("retry", "retry-edit"):
                 if not select.select([proc.stdout], [], [], 35)[0]:
                     raise RuntimeError("Offline queue restore timed out")
                 first = proc.stdout.readline()
@@ -124,27 +124,37 @@ def verify(binary, hub, work, run_id):
                     any(summary[key] != 1 for key in ("items", "photos", "changes", "latest_seq"))):
                 raise RuntimeError("Aggregate counts did not match the Mac upload")
             print("PASS read-only host report matches Mac registration and single upload")
+        client("offline-edit")
+        client("retry-edit")
+        with serve(hub, work, port):
+            client("replay-edit")
     finally:
         if port:
             client("clean")
 
     with closing(sqlite3.connect(uri, uri=True)) as db:
         for table in ["devices", "items", "media", "op_receipts", "changelog"]:
-            if db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() != (1,):
+            count = 2 if table in ("changelog", "op_receipts") else 1
+            if db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() != (count,):
                 raise RuntimeError(f"Unexpected {table} count")
-        if db.execute("SELECT op_id FROM op_receipts").fetchone() != (op_id,):
+        if db.execute("SELECT op_id FROM op_receipts WHERE revision=1").fetchone() != (op_id,):
             raise RuntimeError("Unexpected receipt ID")
+        initial, edited = [json.loads(row[0]) for row in db.execute(
+            "SELECT item_json FROM changelog ORDER BY seq")]
+        if (initial["location"] != "主卧 / 衣柜 / 上层" or
+                any(initial[key] != edited[key] for key in ("id", "created_at", "photo_hash"))):
+            raise RuntimeError("Edit did not preserve original identity and cover")
         (item_json, photo) = db.execute("SELECT item_json, photo_hash FROM items").fetchone()
         item = json.loads(item_json)
-        if (item["location"] != "主卧 / 衣柜 / 上层" or item["name"] != "格纹围巾" or
-                item["tags"] != ["冬季"] or item["purchased_on"] != "2026-11-05"):
+        if (item != edited or item["location"] != "玄关 / 挂架" or item["name"] != "格纹羊毛围巾" or
+                item["tags"] != ["冬季", "通勤"] or item["purchased_on"] != "2026-11-05"):
             raise RuntimeError("Item metadata changed")
         expected = SAMPLE.read_bytes()
         if (hashlib.sha256(expected).hexdigest() != photo or item["photo_hash"] != photo or
                 (host / "media" / photo).read_bytes() != expected):
             raise RuntimeError("Photo differs from original")
     print("PASS sandboxed Keychain pairing, automatic retry, replay deduplication, "
-          "audit, one receipt and byte-identical photo")
+          "audit, one creation, one edit and byte-identical photo")
 
 
 if __name__ == "__main__":

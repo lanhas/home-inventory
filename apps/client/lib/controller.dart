@@ -17,7 +17,10 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
   final FlutterSecureStorage _secrets;
   final api.HouseholdSync _sync;
   api.Binding? _binding;
-  late final _loop = SyncLoop(_pass);
+  late final _loop = SyncLoop(_pass, automatic: _autoSync);
+  Map<String, dynamic> _preferences;
+  Map<String, dynamic> get preferences => _preferences;
+  bool get _autoSync => _preferences['autoSync'] as bool;
   bool _disposed = false;
   bool busy = false;
   bool online = false;
@@ -25,18 +28,41 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
   bool get paired => _binding != null;
   List<Item> items;
   List<Outfit> outfits;
+  Map<String, Item> conflicts;
   DateTime? lastSync;
   String _message = '尚未配对';
   String get status {
     final n = items.where((i) => i.pending).length;
-    final text = busy ? '正在连接' : _message;
-    return n == 0 ? text : '$text · $n 待同步';
+    return [
+      if (busy)
+        '正在连接'
+      else if (_message != '已同步' || (n == 0 && conflicts.isEmpty))
+        _message,
+      if (!_autoSync) '自动同步已关闭',
+      if (conflicts.isNotEmpty) '${conflicts.length} 需核对',
+      if (n > 0) '$n 待同步',
+    ].join(' · ');
   }
 
-  LocalHome(this.store, this._secrets)
-    : _sync = api.HouseholdSync(store),
+  LocalHome(this.store, this._secrets, {api.HouseholdSync? syncClient})
+    : _sync = syncClient ?? api.HouseholdSync(store),
+      _preferences = store.preferences,
       items = store.list(),
+      conflicts = store.conflicts(),
       outfits = store.listOutfits();
+
+  void savePreferences(Map<String, dynamic> values) {
+    final wasAutomatic = _autoSync;
+    store.savePreferences(values);
+    _preferences = store.preferences;
+    if (wasAutomatic != _autoSync) _loop.automatic = _autoSync;
+    _changed();
+    if (!wasAutomatic && _autoSync) _requestAutomatic();
+  }
+
+  void _requestAutomatic() {
+    if (_autoSync && paired) unawaited(sync());
+  }
 
   void saveOutfit({
     String? id,
@@ -73,14 +99,17 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     try {
       final raw = await _secrets.read(key: _key);
-      if (raw != null) _binding = api.Binding.decode(raw);
+      if (raw != null) {
+        _binding = api.Binding.decode(raw);
+        _message = '已配对';
+      }
       if (raw == null && store.familyId != null) {
         _message = '本机曾同步过，但未找到配对凭据。请重新配对原家庭';
       }
     } catch (_) {
       _message = '无法读取系统凭证，请检查权限';
     }
-    if (paired) unawaited(sync());
+    _requestAutomatic();
   }
 
   @override
@@ -139,7 +168,7 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> add({
+  Future<Item> add({
     required String name,
     required String category,
     required String subcategory,
@@ -147,18 +176,55 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
     required List<String> tags,
     required String purchasedOn,
     String? photoPath,
-  }) async {
-    final portable = await _portable(photoPath);
+  }) => _saveItem(
+    photoPath,
+    (portable) => store.add(
+      name: name,
+      category: category,
+      subcategory: subcategory,
+      location: location,
+      tags: tags,
+      purchasedOn: purchasedOn,
+      photoPath: portable,
+    ),
+  );
+
+  Future<Item> edit({
+    required String id,
+    required String expectedKey,
+    required String name,
+    required String category,
+    required String subcategory,
+    required String location,
+    required List<String> tags,
+    required String purchasedOn,
+    required bool removePhoto,
+    String? photoPath,
+  }) => _saveItem(
+    photoPath,
+    (portable) => store.edit(
+      id: id,
+      expectedKey: expectedKey,
+      name: name,
+      category: category,
+      subcategory: subcategory,
+      location: location,
+      tags: tags,
+      purchasedOn: purchasedOn,
+      photoPath: portable,
+      removePhoto: removePhoto,
+    ),
+  );
+
+  Future<Item> _saveItem(
+    String? photoPath,
+    Future<Item> Function(String?) write,
+  ) async {
+    String? portable;
+    final Item item;
     try {
-      await store.add(
-        name: name,
-        category: category,
-        subcategory: subcategory,
-        location: location,
-        tags: tags,
-        purchasedOn: purchasedOn,
-        photoPath: portable,
-      );
+      portable = await _portable(photoPath);
+      item = await write(portable);
     } on FileSystemException {
       throw const FormatException('照片保存失败，请检查可用空间后重试');
     } finally {
@@ -170,9 +236,26 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
     }
+    _reload();
+    _requestAutomatic();
+    return item;
+  }
+
+  void resolveConflict({
+    required String id,
+    required String remoteKey,
+    required bool keepLocal,
+  }) {
+    store.resolveConflict(id: id, remoteKey: remoteKey, keepLocal: keepLocal);
+    _reload();
+    _requestAutomatic();
+  }
+
+  void _reload() {
     items = store.list();
+    conflicts = store.conflicts();
+    outfits = store.listOutfits();
     _changed();
-    unawaited(sync());
   }
 
   String _explain(Object e) {
@@ -202,6 +285,7 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> pair(String code) async {
     if (busy) throw const api.SyncFailure('正在同步，请稍后再试');
+    var connected = false;
     busy = true;
     _loop.pause();
     _changed();
@@ -221,13 +305,16 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
         throw const api.SyncFailure('系统凭证保存失败。请检查权限后重新生成配对码');
       }
       _binding = result;
+      _message = '已配对';
+      connected = true;
     } catch (e) {
       _message = _explain(e);
       online = false;
       throw api.SyncFailure(_message);
     } finally {
       _finish();
-      if (paired && !_disposed) await _loop.resume();
+      // Pairing explicitly requests the first sync, even in manual mode.
+      if (paired && !_disposed) await _loop.resume(manual: connected);
     }
   }
 
@@ -237,13 +324,12 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(store.close());
       return;
     }
-    items = store.list();
-    _changed();
+    _reload();
   }
 
   Future<void> sync() async {
     if (_disposed || !paired) return;
-    await _loop.request();
+    await _loop.request(manual: true);
   }
 
   Future<api.InventoryAudit> audit() async {
@@ -270,6 +356,12 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
       lastSync = DateTime.now();
       _message = '已同步';
       online = true;
+      return true;
+    } on api.SyncNotice catch (e) {
+      // The hub replied and changes have been pulled. Retry at the usual
+      // cadence while waiting for a choice or a hub upgrade.
+      online = true;
+      _message = store.hasConflicts ? '已配对' : e.message;
       return true;
     } catch (e) {
       online = false;

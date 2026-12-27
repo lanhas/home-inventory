@@ -12,5 +12,12 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "test", "build.ts", "playwright.config.ts", "e2e"]
+  "include": [
+    "src",
+    "test",
+    "build.ts",
+    "playwright.config.ts",
+    "e2e",
+    "preview"
+  ]
 }

@@ -4,11 +4,13 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import 'controller.dart';
 import 'data/store.dart';
+import 'question_model.dart';
 import 'sync.dart' show SyncFailure;
 import 'updates/config.dart';
 import 'updates/github.dart';
@@ -24,9 +26,16 @@ class InventoryBridge {
   static const channel = MethodChannel('app.jiayou/web');
   final LocalHome home;
   final PickPhoto picker;
+  final _model = QueryModel(
+    const FlutterSecureStorage(
+      mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+    ),
+  );
+  bool _modelEnabled = false;
+  bool _savingModel = false;
   final void Function(String) send;
   late final updates = UpdateSession(
-    busy: () => home.busy || _writing || _selecting,
+    busy: () => home.busy || _writing || _selecting || _savingModel,
     progress: (count) => _emit({'type': 'progress', 'received': count}),
   );
   ({String ticket, String path})? _choice;
@@ -52,10 +61,23 @@ class InventoryBridge {
     if (!_disposed) send(jsonEncode(value));
   }
 
+  Json _details(Item item) => {
+    ...item.toJson(),
+    'pending': item.pending,
+    'revision': item.revision,
+    'editKey': item.editKey,
+  };
+
   Json _snapshot() => {
+    'preferences': home.preferences,
+    'modelEnabled': _modelEnabled,
     'items': [
       for (final item in home.items)
-        {...item.toJson(), 'pending': item.pending},
+        {
+          ..._details(item),
+          if (home.conflicts[item.id] case final remote?)
+            'conflict': _details(remote),
+        },
     ],
     'outfits': [
       for (final item in home.outfits)
@@ -137,11 +159,50 @@ class InventoryBridge {
   Future<Object?> _dispatch(String method, Json args) async {
     switch (method) {
       case 'snapshot':
+        // A temporarily locked credential store must not block opening an
+        // offline inventory. An explicit model settings request reports errors.
+        try {
+          _modelEnabled = (await _model.settings())['enabled'] == true;
+        } catch (_) {
+          _modelEnabled = false;
+        }
         _ready = true;
         return _snapshot();
+      case 'savePreferences':
+        home.savePreferences(args);
+        return null;
+      case 'modelSettings':
+        return _model.settings();
+      case 'saveModel':
+      case 'clearModel':
+        if (_savingModel) throw const FormatException('正在保存模型设置，请稍候。');
+        _savingModel = true;
+        try {
+          Json? settings;
+          if (method == 'clearModel') {
+            await _model.clear();
+          } else {
+            settings = await _model.save(args);
+          }
+          _modelEnabled = settings?['enabled'] == true;
+          _publish();
+          return settings;
+        } finally {
+          _savingModel = false;
+        }
+      case 'testModel':
+        await _model.test(args);
+        return null;
+      case 'interpretQuestion':
+        if (_savingModel || !_modelEnabled) {
+          throw const FormatException('请在设置里启用问答模型。');
+        }
+        return _model.interpret(args['question'] as String);
       case 'photo':
         final hash = args['hash'] as String;
-        if (hash.isEmpty || !home.items.any((item) => item.photoHash == hash)) {
+        if (hash.isEmpty ||
+            !(home.items.any((item) => item.photoHash == hash) ||
+                home.conflicts.values.any((item) => item.photoHash == hash))) {
           throw const FormatException('这张图片尚未同步。');
         }
         final file = File(home.store.mediaPath(hash));
@@ -169,7 +230,16 @@ class InventoryBridge {
       case 'discardPhoto':
         if (args['ticket'] == _choice?.ticket) _choice = null;
         return null;
+      case 'resolveConflict':
+        if (_writing || _selecting) throw const FormatException('物品正在保存，请稍候。');
+        home.resolveConflict(
+          id: args['id'] as String,
+          remoteKey: args['remoteKey'] as String,
+          keepLocal: args['keepLocal'] as bool,
+        );
+        return null;
       case 'add':
+      case 'edit':
         if (_writing || _selecting) throw const FormatException('物品正在保存，请稍候。');
         final ticket = args['ticket'] as String?;
         if (ticket != null && ticket != _choice?.ticket) {
@@ -177,20 +247,40 @@ class InventoryBridge {
         }
         _writing = true;
         try {
-          await home.add(
-            name: args['name'] as String,
-            category: args['category'] as String,
-            subcategory: args['subcategory'] as String,
-            location: args['location'] as String,
-            tags: List<String>.from(args['tags'] as List),
-            purchasedOn: args['purchased_on'] as String,
-            photoPath: ticket == null ? null : _choice!.path,
-          );
+          final name = args['name'] as String;
+          final category = args['category'] as String;
+          final subcategory = args['subcategory'] as String;
+          final location = args['location'] as String;
+          final tags = List<String>.from(args['tags'] as List);
+          final purchasedOn = args['purchased_on'] as String;
+          final path = ticket == null ? null : _choice!.path;
+          final item = method == 'add'
+              ? await home.add(
+                  name: name,
+                  category: category,
+                  subcategory: subcategory,
+                  location: location,
+                  tags: tags,
+                  purchasedOn: purchasedOn,
+                  photoPath: path,
+                )
+              : await home.edit(
+                  id: args['id'] as String,
+                  expectedKey: args['expectedKey'] as String,
+                  name: name,
+                  category: category,
+                  subcategory: subcategory,
+                  location: location,
+                  tags: tags,
+                  purchasedOn: purchasedOn,
+                  photoPath: path,
+                  removePhoto: args['removePhoto'] as bool,
+                );
           _choice = null;
+          return method == 'add' ? item.id : null;
         } finally {
           _writing = false;
         }
-        return null;
       case 'saveOutfit':
         home.saveOutfit(
           id: args['id'] as String?,

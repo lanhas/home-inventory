@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && node --experimental-strip-types build.ts",
+    "preview:edit": "npm run build && node --experimental-strip-types preview/build.ts",
+    "preview:settings": "npm run preview:edit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run test/",
     "e2e": "playwright test"

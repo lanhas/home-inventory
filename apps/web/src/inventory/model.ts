@@ -14,6 +14,14 @@ export interface Item extends Draft {
   photo_hash: string;
   created_at: string;
   pending: boolean;
+  editKey?: string;
+  revision?: number;
+  conflict?: Item;
+}
+
+export function syncStatus(item: Item) {
+  if (item.conflict) return "需核对";
+  return item.pending ? "待同步" : "已同步";
 }
 
 /** One device's saved selection, ordered as the user picked the garments. */

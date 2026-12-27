@@ -64,8 +64,8 @@ Future<void> main(List<String> args) async {
     return s;
   }
 
-  Future<void> start() async {
-    final proc = await Process.start(hub.path, [
+  Future<void> start([File? binary]) async {
+    final proc = await Process.start((binary ?? hub).path, [
       'serve',
       '-data',
       data,
@@ -390,6 +390,211 @@ Future<void> main(List<String> args) async {
       'incomplete multi-page audit or duplicate image count',
     );
     stdout.writeln('PASS read-only audit across 101 items and 3 unique images');
+
+    Item find(ItemStore s, Item target) =>
+        s.list().singleWhere((value) => value.id == target.id);
+    Future<Item> edit(
+      ItemStore s,
+      Item target, {
+      String? name,
+      String? location,
+      File? cover,
+      bool remove = false,
+    }) {
+      final before = find(s, target);
+      return s.edit(
+        id: before.id,
+        expectedKey: before.editKey,
+        name: name ?? before.name,
+        category: before.category,
+        subcategory: before.subcategory,
+        location: location ?? before.location,
+        purchasedOn: before.purchasedOn,
+        tags: before.tags,
+        photoPath: cover?.path,
+        removePhoto: remove,
+      );
+    }
+
+    await macSync.run(two);
+    await stop();
+    const nextPlace = '玄关 / 大衣柜';
+    final moved = await edit(mac, jacket, location: nextPlace);
+    final replacement = File('../../docs/add.png');
+    final changed = await edit(mac, jacket, name: '燕麦色大衣', cover: replacement);
+    final lastEdit = mac.pending().last;
+    check(
+      moved.photoHash == jacket.photoHash &&
+          moved.createdAt == jacket.createdAt &&
+          changed.revision == 3 &&
+          lastEdit.baseRev == 2 &&
+          changed.photoHash != moved.photoHash,
+      'offline edit chain or cover',
+    );
+    final tea = await mac.add(
+      name: '茶包',
+      category: '食品饮料',
+      subcategory: '茶饮',
+      location: '厨房',
+      tags: ['早餐'],
+      purchasedOn: '',
+    );
+    await edit(mac, tea, location: '厨房 / 餐边柜');
+    await mac.close();
+    stores.remove(mac);
+    final laptop = await open(b);
+    final restored = HouseholdSync(laptop);
+    check(
+      laptop.pending().length == 4 &&
+          find(laptop, jacket).editKey == changed.editKey &&
+          find(laptop, tea).pending,
+      'offline editor did not survive restart',
+    );
+
+    // Optional second argument is the original 0.4.0 binary. Exercise the
+    // real upgrade path without connecting to the user's household.
+    if (args.length > 1) {
+      await start(File(args[1]).absolute);
+      try {
+        await restored.run(two);
+        throw StateError('v1 should not accept edits');
+      } on SyncNotice catch (e) {
+        check(
+          e.message.contains('升级') && laptop.pending().length == 3,
+          'old hub failed to retain edits or skipped a creation',
+        );
+      }
+      await winSync.run(three);
+      check(
+        find(win, jacket).revision == 1 && find(win, tea).revision == 1,
+        'old hub changed an existing record',
+      );
+      await stop();
+      stdout.writeln(
+        'PASS original hub: hold edits, still synchronize independent new records',
+      );
+    }
+    await start();
+    await restored.run(two);
+    final savedHead = laptop.cursor;
+    check(savedHead == 105 && laptop.pending().isEmpty, 'post-upgrade replay');
+    // Lost edit receipt after a commit. The retry must return the original
+    // receipt even if another device has since advanced the item.
+    final retry = sqlite3.open(p.join(b.path, 'inventory.sqlite'));
+    retry.execute('INSERT INTO outbox(op_id) VALUES (?)', [lastEdit.opId]);
+    retry.dispose();
+    await winSync.run(three);
+    final received = find(win, jacket);
+    check(
+      received.editKey == changed.editKey &&
+          received.location == nextPlace &&
+          received.createdAt == jacket.createdAt &&
+          sha256
+                  .convert(await File(received.photoPath!).readAsBytes())
+                  .toString() ==
+              sha256.convert(await replacement.readAsBytes()).toString(),
+      'replacement photo or identity changed',
+    );
+    final cleared = await edit(win, jacket, remove: true);
+    await winSync.run(three);
+    await restored.run(two);
+    await uploader.run(one);
+    for (final s in [reopened, laptop, win]) {
+      final current = find(s, jacket);
+      check(
+        s.cursor == savedHead + 1 &&
+            s.pending().isEmpty &&
+            current.editKey == cleared.editKey &&
+            current.photoHash.isEmpty &&
+            current.photoPath == null &&
+            find(s, tea).revision == 2 &&
+            s.list().length == 102,
+        'duplicate edit, stale cover or missing offline addition',
+      );
+    }
+    final report = await restored.audit(two);
+    check(
+      report.records == 102 &&
+          report.photos == 2 &&
+          report.seq == 106 &&
+          laptop.listOutfits().single.itemIds.contains(jacket.id),
+      'current-only audit or broken outfit link',
+    );
+    stdout.writeln(
+      'PASS offline edits, restart, replace/remove photo, lost edit receipt, outfit and current-only audit',
+    );
+
+    // Two unsent edits on the losing device. Sending the second after the
+    // first is rejected would happen to match the winner's revision.
+    await edit(laptop, jacket, location: '书房');
+    final mine = await edit(laptop, jacket, name: '长大衣');
+    final other = await edit(win, jacket, location: '车库', cover: replacement);
+    final independent = await edit(laptop, tea, name: '红茶包');
+    await winSync.run(three);
+    Future<void> conflict(HouseholdSync sync, Binding binding) async {
+      try {
+        await sync.run(binding);
+        throw StateError('concurrent edit silently accepted');
+      } on SyncNotice catch (e) {
+        check(e.message.contains('核对'), 'unexpected sync notice');
+      }
+    }
+
+    await conflict(restored, two);
+    await winSync.run(three);
+    check(
+      find(win, jacket).editKey == other.editKey &&
+          find(laptop, jacket).editKey == mine.editKey &&
+          laptop.conflicts()[jacket.id]?.editKey == other.editKey &&
+          find(win, tea).editKey == independent.editKey,
+      'conflict lost, overwritten, or blocked unrelated changes',
+    );
+    try {
+      await restored.audit(two);
+      throw StateError('conflicted inventory passed audit');
+    } on SyncFailure catch (e) {
+      check(e.message.contains('核对'), 'wrong audit state');
+    }
+    laptop.resolveConflict(
+      id: jacket.id,
+      remoteKey: other.editKey,
+      keepLocal: true,
+    );
+    await restored.run(two);
+    await winSync.run(three);
+    check(
+      find(win, jacket).revision == 6 &&
+          jsonEncode(find(win, jacket)) == jsonEncode(mine),
+      'local conflict choice failed',
+    );
+    await edit(win, jacket, name: '换季大衣');
+    final latest = await edit(laptop, jacket, location: '卧室');
+    await restored.run(two);
+    await conflict(winSync, three);
+    win.resolveConflict(
+      id: jacket.id,
+      remoteKey: latest.editKey,
+      keepLocal: false,
+    );
+    await winSync.run(three);
+    await uploader.run(one);
+    for (final s in [reopened, laptop, win]) {
+      check(
+        !s.hasConflicts &&
+            s.pending().isEmpty &&
+            find(s, jacket).editKey == latest.editKey &&
+            s.cursor == 110,
+        'failed to converge after selecting hub version',
+      );
+    }
+    final clean = await winSync.audit(three);
+    check(
+      clean.records == 102 && clean.seq == 110 && clean.photos == 2,
+      'unexpected final history size',
+    );
+    stdout.writeln(
+      'PASS conflicts: retain both, skip dependent writes, unblock other items, choose either version, 102 items / 110 changes',
+    );
   } finally {
     await stop();
     for (final s in stores) {

@@ -31,7 +31,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { Item } from "./inventory";
+import { syncStatus, type Item } from "./inventory";
 import { DesktopBridge, type Snapshot } from "./bridge";
 
 export const bridge = new DesktopBridge(window);
@@ -111,7 +111,15 @@ function thumbnail(hash: string) {
   return request;
 }
 
-export function Photo({ item, full = false }: { item: Item; full?: boolean }) {
+export function Photo({
+  item,
+  full = false,
+  alt,
+}: {
+  item: Item;
+  full?: boolean;
+  alt?: string;
+}) {
   const frame = useRef<HTMLSpanElement>(null);
   const [src, setSrc] = useState("");
   const [failed, setFailed] = useState(false);
@@ -156,7 +164,7 @@ export function Photo({ item, full = false }: { item: Item; full?: boolean }) {
   return (
     <span className={"photo" + (full ? " large" : "")} ref={frame}>
       {src && !failed ? (
-        <img alt={item.name} src={src} onError={() => setFailed(true)} />
+        <img alt={alt ?? item.name} src={src} onError={() => setFailed(true)} />
       ) : failed ? (
         <span className="missing" title="图片读取失败">
           <ImageOff />
@@ -171,8 +179,16 @@ export function Photo({ item, full = false }: { item: Item; full?: boolean }) {
 
 export function Status({ item }: { item: Item }) {
   return (
-    <span className={item.pending ? "badge pending" : "badge"}>
-      {item.pending ? "待同步" : "已同步"}
+    <span
+      className={
+        item.conflict
+          ? "badge conflict"
+          : item.pending
+            ? "badge pending"
+            : "badge"
+      }
+    >
+      {syncStatus(item)}
     </span>
   );
 }
@@ -180,15 +196,22 @@ export function ItemGrid({
   items,
   open,
   selection,
+  list = false,
 }: {
   items: Item[];
   open: (item: Item) => void;
   selection?: string[];
+  list?: boolean;
 }) {
   const [limit, setLimit] = useState(48);
   return (
     <>
-      <div className={"item-grid" + (selection ? " selectable" : "")}>
+      <div
+        className={
+          "item-grid" +
+          (selection ? " selectable" : list ? " inventory-list" : "")
+        }
+      >
         {items.slice(0, limit).map((item) => {
           const selected = selection?.includes(item.id);
           return (
@@ -201,11 +224,16 @@ export function ItemGrid({
               aria-pressed={selected}
             >
               <Photo item={item} />
-              {item.pending && <Status item={item} />}
+              {(item.pending || item.conflict) && <Status item={item} />}
               {selection && (
                 <span className="tick">{selected && <Check size={16} />}</span>
               )}
               <b>{item.name}</b>
+              {list && (
+                <span className="item-class">
+                  {item.category} / {item.subcategory}
+                </span>
+              )}
               <small>
                 <MapPin size={13} />
                 <span>{item.location || "未设位置"}</span>
@@ -232,6 +260,7 @@ export function Dialog({
   children,
   locked = false,
   wide = false,
+  action,
   footer,
 }: {
   title: string;
@@ -239,6 +268,7 @@ export function Dialog({
   children: ReactNode;
   locked?: boolean;
   wide?: boolean;
+  action?: ReactNode;
   footer?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -294,14 +324,17 @@ export function Dialog({
       >
         <header className="between">
           <h2>{title}</h2>
-          <button
-            className="icon"
-            aria-label="关闭"
-            disabled={locked}
-            onClick={close}
-          >
-            <X size={21} />
-          </button>
+          <div className="row">
+            {action}
+            <button
+              className="icon"
+              aria-label="关闭"
+              disabled={locked}
+              onClick={close}
+            >
+              <X size={21} />
+            </button>
+          </div>
         </header>
         <div className="dialog-content">{children}</div>
         {footer && <footer>{footer}</footer>}
