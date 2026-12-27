@@ -1,6 +1,7 @@
 """Build and bundle the standalone Windows home service and setup scripts."""
 import hashlib
 import os
+import re
 from pathlib import Path
 import subprocess
 import zipfile
@@ -12,9 +13,12 @@ dist = root / "dist"
 dist.mkdir(exist_ok=True)
 exe = build / "homehub.exe"
 source = root / "packaging" / "windows"
+version = (root / "apps/hub/cmd/homehub/VERSION.txt").read_text(encoding="ascii").strip()
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    raise RuntimeError("Invalid homehub version")
 build_env = {**os.environ, "GOOS": "windows", "GOARCH": "amd64", "CGO_ENABLED": "0"}
 subprocess.run(
-    ["go", "build", "-trimpath", "-o", str(exe), "./cmd/homehub"],
+    ["go", "build", "-trimpath", "-buildvcs=false", "-o", str(exe), "./cmd/homehub"],
     env=build_env,
     cwd=root / "apps" / "hub", check=True,
 )
@@ -24,6 +28,7 @@ modules = subprocess.check_output(
     cwd=root / "apps" / "hub", env=build_env, text=True)
 with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as output:
     output.write(exe, exe.name)
+    output.writestr("VERSION.txt", version + "\n")
     go_root = Path(subprocess.check_output(["go", "env", "GOROOT"], text=True).strip())
     go_license = go_root / "LICENSE"
     if not go_license.exists():  # Homebrew installs it beside libexec.
@@ -39,8 +44,8 @@ with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as output:
         output.write(path, path.name)
     output.writestr("SHA256SUMS.txt", hashlib.sha256(exe.read_bytes()).hexdigest() + "  homehub.exe\n")
 with zipfile.ZipFile(bundle) as package:
-    if package.testzip() is not None:
+    if package.testzip() is not None or "upgrade-hub.ps1" not in package.namelist():
         raise RuntimeError("ZIP validation failed")
 checksum = hashlib.sha256(bundle.read_bytes()).hexdigest()
 bundle.with_suffix(".zip.sha256").write_text(checksum + "\n", encoding="ascii")
-print(bundle, checksum)
+print("homehub", version, bundle, checksum)

@@ -166,3 +166,10 @@ func TestIdentityNeverReplaced(t *testing.T) {
 		t.Fatal("corrupt identity was replaced")
 	}
 }
+
+func Example_version() {
+	if err := run([]string{"version"}); err != nil {
+		panic(err)
+	}
+	// Output: 0.5.0
+}
