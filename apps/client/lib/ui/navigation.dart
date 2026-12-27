@@ -107,6 +107,16 @@ extension _Navigation on _HomeState {
               ),
             ),
             const Divider(),
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                minimumSize: const Size(double.infinity, 42),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              onPressed: _updates,
+              icon: const Icon(Icons.system_update_alt_rounded, size: 20),
+              label: const Text('检查更新'),
+            ),
             InkWell(
               onTap: () => showHost(context, controller),
               borderRadius: BorderRadius.circular(12),

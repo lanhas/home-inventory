@@ -20,6 +20,9 @@ def run(folder, *command, **settings):
 
 
 run(root, sys.executable, "-I", "-B", "scripts/test_check_sync.py")
+run(root / "apps/updater", "go", "test", "-count=1", "./...")
+run(root / "apps/updater", "go", "vet", "./...")
+run(root / "apps/updater", "go", "vet", "./...", GOOS="windows", GOARCH="amd64")
 run(hub, "go", "test", "-count=1", "./...")
 run(hub, "go", "vet", "./...")
 run(hub, "go", "build", "-trimpath", "-o", str(binary), "./cmd/homehub", CGO_ENABLED="0")

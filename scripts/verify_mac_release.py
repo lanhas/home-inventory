@@ -23,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 
+import sparkle
+
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / ".build/macos-smoke/家有联调.app"
 SAMPLE = ROOT / "prototype/catalog.png"
@@ -163,7 +165,7 @@ if __name__ == "__main__":
         parser.error("Refusing to launch a non-test app; use build_macos.py --smoke")
     signed = subprocess.check_output(
         ["codesign", "-d", "--entitlements", "-", "--xml", args.app], stderr=subprocess.DEVNULL)
-    expected = plistlib.loads((ROOT / "apps/client/macos/Runner/Release.entitlements").read_bytes())
+    expected = sparkle.sandbox(info["CFBundleIdentifier"])
     if not expected.get("com.apple.security.app-sandbox") or plistlib.loads(signed) != expected:
         parser.error("Rebuild --smoke with the same sandbox entitlements as the Release client")
     if not args.health_only and not args.hub.is_file():

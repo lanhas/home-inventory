@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../updates/platform.dart';
 import '../catalog.dart';
 import '../controller.dart';
 import '../data/store.dart';
@@ -9,6 +10,7 @@ import 'design.dart';
 import 'host.dart';
 import 'items.dart';
 import 'lookup.dart';
+import 'updates.dart';
 
 part 'navigation.dart';
 part 'browse.dart';
@@ -60,11 +62,29 @@ class _HomeState extends State<_Home> {
   String _query = '';
 
   HomeController get controller => widget.controller;
+  @override
+  void initState() {
+    super.initState();
+    updateChannel.setMethodCallHandler((call) async {
+      if (mounted && call.method == 'check') await _updates();
+    });
+  }
+
+  Future<void> _updates() async {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => UpdatePanel(home: controller, platform: UpdatePlatform()),
+    );
+  }
+
   String get _title =>
       _category ?? (_place == '' ? '未设位置' : _place) ?? _page.label;
 
   @override
   void dispose() {
+    updateChannel.setMethodCallHandler(null);
     _search.dispose();
     _scroll.dispose();
     super.dispose();
@@ -178,6 +198,15 @@ class _HomeState extends State<_Home> {
                 alignment: Alignment.centerRight,
               ),
               child: SyncStatus(controller),
+            ),
+          ),
+          IconButton(
+            tooltip: '检查更新',
+            onPressed: _updates,
+            icon: const Icon(
+              Icons.system_update_alt_rounded,
+              size: 20,
+              color: pine,
             ),
           ),
         ],

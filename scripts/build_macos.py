@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 
+import sparkle
 from macos_plugins import build_plugins, copy_plugin_resources
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +62,7 @@ def add_metadata(contents: Path, smoke: bool):
         CFBundleVersion=version[2],
         LSMinimumSystemVersion=DEPLOYMENT,
         NSHighResolutionCapable=True,
+        **sparkle.metadata(),
     )
     if smoke:
         info["LSUIElement"] = True
@@ -68,6 +70,7 @@ def add_metadata(contents: Path, smoke: bool):
     if b"$(" in blob:
         raise RuntimeError("Info.plist has unresolved build settings")
     (contents / "Info.plist").write_bytes(blob)
+    return info["CFBundleIdentifier"]
 
 
 def build(smoke: bool):
@@ -97,7 +100,10 @@ def build(smoke: bool):
         executable = contents / "MacOS" / EXE
         for folder in [resources, frameworks, executable.parent]:
             folder.mkdir(parents=True, exist_ok=True)
-        add_metadata(contents, smoke)
+        identifier = add_metadata(contents, smoke)
+        entitlements = stage / "Release.entitlements"
+        entitlements.write_bytes(plistlib.dumps(sparkle.sandbox(identifier)))
+        sparkle.add_sparkle(contents)
         add_icon(stage, resources)
         copy_plugin_resources(CLIENT, resources)
         for src in [engine / "FlutterMacOS.framework", engine / "App.framework",
@@ -110,13 +116,14 @@ def build(smoke: bool):
         run("xcrun", "swiftc", "-swift-version", "5", "-sdk", sdk,
             "-target", f"arm64-apple-macosx{DEPLOYMENT}", "-O", "-whole-module-optimization",
             "-module-cache-path", modules / "swift-module-cache",
-            "-I", modules, "-F", frameworks, "-framework", "FlutterMacOS", "-lsqlite3",
+            "-I", modules, "-F", frameworks, "-framework", "FlutterMacOS", "-framework", "Sparkle", "-lsqlite3",
             "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
             *(["-D", "SMOKE_TEST"] if smoke else []),
-            ROOT / "packaging/macos/main.swift", MACOS / "Flutter/GeneratedPluginRegistrant.swift",
+            ROOT / "packaging/macos/main.swift", ROOT / "packaging/macos/UpdateInstaller.swift",
+            MACOS / "Flutter/GeneratedPluginRegistrant.swift",
             *objects, "-o", executable)
         run("codesign", "--force", "--sign", "-", "--timestamp=none",
-            "--entitlements", MACOS / "Runner/Release.entitlements", app)
+            "--entitlements", entitlements, app)
         run("codesign", "--verify", "--deep", "--strict", app)
         destination = work / app.name
         if destination.exists():

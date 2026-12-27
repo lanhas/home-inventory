@@ -3,8 +3,15 @@
 import Cocoa
 import FlutterMacOS
 
-final class LocalDelegate: FlutterAppDelegate {
+@MainActor final class LocalDelegate: FlutterAppDelegate {
     var window: NSWindow?
+    private let installer = UpdateInstaller()
+    private var updates: FlutterMethodChannel?
+
+    @objc private func checkForUpdates(_ sender: Any?) {
+        updates?.invokeMethod("check", arguments: nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
 
     override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
@@ -42,6 +49,22 @@ final class LocalDelegate: FlutterAppDelegate {
         window.orderOut(nil)
         #else
         app.setActivationPolicy(.regular)
+        let channel = FlutterMethodChannel(name: "app.jiayou/updates",
+                                           binaryMessenger: controller.engine.binaryMessenger)
+        channel.setMethodCallHandler { [installer] call, result in
+            guard call.method == "install", let fields = call.arguments as? [String: Any] else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            installer.install(fields) { message in
+                if let message = message {
+                    result(FlutterError(code: "install_failed", message: message, details: nil))
+                } else {
+                    result(nil)
+                }
+            }
+        }
+        updates = channel
         let bar = NSMenu()
         func submenu(_ name: String) -> NSMenu {
             let item = NSMenuItem()
@@ -52,6 +75,7 @@ final class LocalDelegate: FlutterAppDelegate {
         }
         let main = submenu("家有")
         main.addItem(withTitle: "关于家有", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        main.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates(_:)), keyEquivalent: "").target = self
         main.addItem(.separator())
         main.addItem(withTitle: "隐藏家有", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         main.addItem(withTitle: "退出家有", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -81,8 +105,10 @@ final class LocalDelegate: FlutterAppDelegate {
     }
 }
 
-let application = NSApplication.shared
-let delegate = LocalDelegate()
-application.delegate = delegate
-delegate.configure()
-application.run()
+MainActor.assumeIsolated {
+    let application = NSApplication.shared
+    let delegate = LocalDelegate()
+    application.delegate = delegate
+    delegate.configure()
+    withExtendedLifetime(delegate) { application.run() }
+}
