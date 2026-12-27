@@ -14,7 +14,7 @@ exe = build / "homehub.exe"
 source = root / "packaging" / "windows"
 build_env = {**os.environ, "GOOS": "windows", "GOARCH": "amd64", "CGO_ENABLED": "0"}
 subprocess.run(
-    ["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(exe), "./cmd/homehub"],
+    ["go", "build", "-trimpath", "-o", str(exe), "./cmd/homehub"],
     env=build_env,
     cwd=root / "apps" / "hub", check=True,
 )
@@ -35,7 +35,7 @@ with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as output:
             for file in Path(path).iterdir():
                 if file.is_file() and file.name.upper().startswith(("LICENSE", "NOTICE", "COPYING")):
                     output.write(file, "licenses/" + module + "/" + file.name)
-    for path in sorted(source.glob("*.ps1")) + [source / "README.md"]:
+    for path in sorted(source.glob("*.ps1")) + [source / "check-health.py", source / "README.md"]:
         output.write(path, path.name)
     output.writestr("SHA256SUMS.txt", hashlib.sha256(exe.read_bytes()).hexdigest() + "  homehub.exe\n")
 with zipfile.ZipFile(bundle) as package:

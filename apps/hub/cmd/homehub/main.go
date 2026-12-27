@@ -33,7 +33,10 @@ import (
 	"homeinventory/hub/internal/hub"
 )
 
-type options struct{ data, listen, address string }
+type options struct {
+	data, listen, address            string
+	requireExisting, requireIdentity bool
+}
 type invitation struct {
 	URL    string `json:"url"`
 	Pin    string `json:"pin"`
@@ -48,13 +51,17 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: homehub init-db|check-db [-data DIR] | serve [-data DIR] [-listen :8443] | invite [-data DIR] -address https://HOST:8443")
+		return errors.New("usage: homehub init-db|check-db [-data DIR] | serve [-data DIR] [-listen :8443] [-require-existing] [-require-identity] | invite [-data DIR] -address https://HOST:8443")
 	}
 	var o options
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	f.StringVar(&o.data, "data", "./family-data", "household directory")
 	f.StringVar(&o.listen, "listen", ":8443", "listening address")
 	f.StringVar(&o.address, "address", "", "client-facing HTTPS URL for the invitation")
+	if args[0] == "serve" {
+		f.BoolVar(&o.requireExisting, "require-existing", false, "require a valid existing database and writable storage")
+		f.BoolVar(&o.requireIdentity, "require-identity", false, "fail if the host certificate and key are missing")
+	}
 	if err := f.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -110,7 +117,7 @@ func issue(o options) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("start serve with this data directory first: %w", err)
 	}
-	h, err := hub.Open(o.data)
+	h, err := hub.OpenExisting(o.data)
 	if err != nil {
 		return "", err
 	}
@@ -183,7 +190,22 @@ func console(o options) error {
 	return serve(ctx, o, func(addr net.Addr) { log.Printf("家有主机 HTTPS %s · %s", addr, o.data) })
 }
 func serve(ctx context.Context, o options, ready func(net.Addr)) error {
-	if err := os.MkdirAll(o.data, 0700); err != nil {
+	var h *hub.Hub
+	var err error
+	if o.requireExisting {
+		// Fail before opening a socket or generating a first-run certificate.
+		if err := hub.CheckDatabase(o.data); err != nil {
+			return fmt.Errorf("check existing database: %w", err)
+		}
+		h, err = hub.OpenExisting(o.data)
+		if err != nil {
+			return err
+		}
+		defer h.Close()
+		if err := h.CheckWritable(); err != nil {
+			return fmt.Errorf("check storage permissions: %w", err)
+		}
+	} else if err := os.MkdirAll(o.data, 0700); err != nil {
 		return err
 	}
 	listener, err := net.Listen("tcp", o.listen)
@@ -191,15 +213,17 @@ func serve(ctx context.Context, o options, ready func(net.Addr)) error {
 		return err
 	}
 	defer listener.Close()
-	cert, err := identity(o.data, true)
+	cert, err := identity(o.data, !o.requireIdentity)
 	if err != nil {
 		return err
 	}
-	h, err := hub.Open(o.data)
-	if err != nil {
-		return err
+	if !o.requireExisting {
+		h, err = hub.Open(o.data)
+		if err != nil {
+			return err
+		}
+		defer h.Close()
 	}
-	defer h.Close()
 	server := &http.Server{Handler: h.Handler(), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 40 * time.Second, MaxHeaderBytes: 16 << 10,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}}
 	done := make(chan error, 1)

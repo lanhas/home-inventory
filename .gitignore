@@ -19,6 +19,10 @@ dist/*
 !dist/homehub-windows-x64.zip
 !dist/homehub-windows-x64.zip.sha256
 **/*.pem
+*.crt
+*.pfx
+**/flutter_secure_storage.dat
+**/HomeInventoryHub-Backups/
 **/family-data/
 apps/hub/homehub
 apps/hub/homehub.exe

@@ -30,9 +30,18 @@ type Hub struct {
 	epoch    string
 }
 
-// Open can also be used by a separate local process to issue an invitation
-// while the service is running. Keep the SQLite file on the host's local disk.
+// Open allows first-time creation for init-db and standalone development.
 func Open(dir string) (*Hub, error) {
+	return openDatabase(dir, true)
+}
+
+// OpenExisting never creates a database or adopts an empty SQLite file.
+// mode=rw also covers a missing file on reconnect after the initial check.
+func OpenExisting(dir string) (*Hub, error) {
+	return openDatabase(dir, false)
+}
+
+func openDatabase(dir string, allowCreate bool) (*Hub, error) {
 	if dir == "" {
 		return nil, errors.New("hub data directory is required")
 	}
@@ -41,12 +50,17 @@ func Open(dir string) (*Hub, error) {
 		return nil, err
 	}
 	mediaDir := filepath.Join(root, "media")
-	if err := os.MkdirAll(mediaDir, 0700); err != nil {
-		return nil, err
+	if allowCreate {
+		if err := os.MkdirAll(mediaDir, 0700); err != nil {
+			return nil, err
+		}
 	}
 
 	dsn := databaseURL(root)
 	dsn.RawQuery = "_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)&_txlock=immediate"
+	if !allowCreate {
+		dsn.RawQuery += "&mode=rw"
+	}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, err
@@ -55,9 +69,9 @@ func Open(dir string) (*Hub, error) {
 	// processes, so the receipt check and insert cannot race each other.
 	db.SetMaxOpenConns(1)
 	h := &Hub{db: db, mediaDir: mediaDir}
-	if err := h.initialize(); err != nil {
+	if err := h.loadState(allowCreate); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("initialize household database: %w", err)
+		return nil, fmt.Errorf("open household database: %w", err)
 	}
 	return h, nil
 }
@@ -108,7 +122,7 @@ func CheckDatabase(dir string) error {
 	return nil
 }
 
-func (h *Hub) initialize() error {
+func (h *Hub) loadState(allowCreate bool) error {
 	tx, err := h.db.Begin()
 	if err != nil {
 		return err
@@ -120,6 +134,9 @@ func (h *Hub) initialize() error {
 	}
 	switch version {
 	case 0:
+		if !allowCreate {
+			return errors.New("expected an initialized household database")
+		}
 		var occupied bool
 		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%')").Scan(&occupied); err != nil {
 			return err
@@ -141,6 +158,40 @@ func (h *Hub) initialize() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// CheckWritable runs under the service account. A write transaction with
+// no matching rows checks SQLite access without modifying household records.
+// SQLite needs create/delete rights beside the database for its journal.
+func (h *Hub) CheckWritable() error {
+	tx, err := h.db.Begin()
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("UPDATE server_state SET epoch=epoch WHERE 0")
+	rollbackErr := tx.Rollback()
+	if err != nil {
+		return err
+	}
+	if rollbackErr != nil {
+		return rollbackErr
+	}
+	for _, dir := range []string{filepath.Dir(h.mediaDir), h.mediaDir} {
+		if err := probeFile(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func probeFile(dir string) (err error) {
+	f, err := os.CreateTemp(dir, ".homehub-check-*")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.Remove(f.Name())) }()
+	_, err = f.Write([]byte("ok"))
+	return errors.Join(err, f.Close())
 }
 
 func (h *Hub) Close() error     { return h.db.Close() }
