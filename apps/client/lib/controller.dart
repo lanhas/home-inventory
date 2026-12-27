@@ -178,8 +178,21 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
   String _explain(Object e) {
     if (e is api.SyncFailure) return e.message;
     if (e is HandshakeException) return '无法验证主机身份，请核对配对码和日期';
-    if (e is SocketException || e is TimeoutException || e is HttpException) {
-      return '主机离线或网络不可达';
+    if (e is TimeoutException) return '连接家庭主机超时，请检查主机和局域网后重试';
+    if (e is HttpException) return '与家庭主机的连接中断，请重试';
+    if (e is SocketException) {
+      final code = e.osError?.errorCode;
+      if (code == 61 || code == 10061 || code == 111) {
+        return '主机拒绝连接，请检查家庭主机服务和端口';
+      }
+      if (code == 60 || code == 10060 || code == 110) {
+        return '连接家庭主机超时，请检查主机和局域网后重试';
+      }
+      if (Platform.isMacOS || Platform.isIOS) {
+        final settings = Platform.isMacOS ? '系统设置' : '设置';
+        return '无法连接家庭主机。请确认两端在同一局域网，并在「$settings → 隐私与安全性 → 本地网络」中允许「家有」后重试。';
+      }
+      return '无法连接家庭主机，请检查局域网和主机服务';
     }
     if (e is StateError) return e.message.toString();
     if (e is FormatException) return e.message;

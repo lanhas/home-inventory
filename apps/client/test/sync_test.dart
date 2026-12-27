@@ -8,6 +8,64 @@ import 'package:home_inventory/sync_loop.dart';
 import 'package:home_inventory/data/store.dart';
 
 void main() {
+  testWidgets('首次本地网络授权耗时两秒，自动恢复并只提交一次配对', (tester) async {
+    var checks = 0;
+    var submissions = 0;
+    final result = waitForLocalNetwork(() async {
+      if (++checks < 4) {
+        throw const SocketException('blocked', osError: OSError('', 65));
+      }
+    }).then((_) => submissions++);
+    await tester.pump();
+    for (final ms in [500, 1000]) {
+      await tester.pump(Duration(milliseconds: ms));
+    }
+    expect(checks, 3);
+    expect(submissions, 0);
+    await tester.pump(const Duration(seconds: 2));
+    await result;
+    await tester.pump(const Duration(seconds: 10));
+    expect(checks, 4);
+    expect(submissions, 1);
+  });
+
+  testWidgets('持续拒绝授权时停止重试，不提交一次性码', (tester) async {
+    var checks = 0;
+    const denied = SocketException('blocked', osError: OSError('', 13));
+    final result = expectLater(
+      waitForLocalNetwork(() async {
+        checks++;
+        throw denied;
+      }),
+      throwsA(same(denied)),
+    );
+    await tester.pump();
+    for (final ms in [500, 1000, 2000, 4000]) {
+      await tester.pump(Duration(milliseconds: ms));
+    }
+    await result;
+    expect(checks, 5);
+  });
+
+  test('拒绝连接、TLS、超时和 HTTP 错误不会触发授权重试', () async {
+    for (final error in [
+      const SocketException('refused', osError: OSError('', 61)),
+      const HandshakeException('wrong pin'),
+      TimeoutException('timeout'),
+      const SyncFailure('unavailable', 503),
+    ]) {
+      var checks = 0;
+      await expectLater(
+        waitForLocalNetwork(() async {
+          checks++;
+          throw error;
+        }),
+        throwsA(same(error)),
+      );
+      expect(checks, 1);
+    }
+  });
+
   testWidgets('同步失败自动退避，进入后台暂停，返回前台立刻同步', (tester) async {
     var calls = 0;
     final loop = SyncLoop(() async {

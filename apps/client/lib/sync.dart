@@ -26,6 +26,34 @@ class SyncFailure implements Exception {
   String toString() => message;
 }
 
+/// Apple can reject the first LAN connection before the user has answered
+/// the privacy alert. Retry only the credential-free GET, never POST /v1/pair.
+/// A slow failure (e.g. the host really is asleep) should not multiply the
+/// normal connection timeout by the number of attempts.
+Future<void> waitForLocalNetwork(Future<void> Function() checkHealth) async {
+  const delays = [500, 1000, 2000, 4000];
+  final elapsed = Stopwatch()..start();
+  for (var attempt = 0; ; attempt++) {
+    try {
+      await checkHealth();
+      return;
+    } on SocketException catch (error) {
+      // Darwin EPERM, EACCES, ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH.
+      // None alone proves permission was denied. Don't retry connection
+      // refusals, TLS or application errors while waiting for the privacy UI.
+      final code = error.osError?.errorCode;
+      if (code != null && !const {1, 13, 50, 51, 64, 65}.contains(code)) {
+        rethrow;
+      }
+      if (attempt >= delays.length ||
+          elapsed.elapsedMilliseconds + delays[attempt] > 8500) {
+        rethrow;
+      }
+      await Future<void>.delayed(Duration(milliseconds: delays[attempt]));
+    }
+  }
+}
+
 String _requiredText(Json obj, String field) {
   final v = obj[field];
   if (v is! String || v.isEmpty) throw const SyncFailure('主机信息不完整');
@@ -137,7 +165,10 @@ class _Channel {
     }
     if (!ok) {
       final message = switch (response.statusCode) {
-        401 => token == null ? '邀请码已失效或已使用，请在主机重新生成' : '设备授权失效，请在主机核对授权',
+        401 =>
+          token == null
+              ? '已连到主机，但配对码已失效或已使用。请在主机为本设备生成新码，10 分钟内使用。'
+              : '设备授权失效，请在主机核对授权',
         409 => '主机记录存在冲突，本机内容已保留',
         413 => '图片过大，请选择 20 MB 以内的照片',
         400 || 415 => '主机不支持此记录或图片格式',
@@ -304,10 +335,14 @@ class HouseholdSync {
         probe.close();
       }
     }
+    final invite = _requiredText(info, 'invite');
+    if (Platform.isMacOS || Platform.isIOS) {
+      await waitForLocalNetwork(() => checkHealth(target.url, target.pin));
+    }
     final channel = _Channel(target);
     try {
       final credentials = await channel.json('/v1/pair', {
-        'invite': _requiredText(info, 'invite'),
+        'invite': invite,
         'device_name': name,
       });
       if (credentials['family_id'] != target.family) {
