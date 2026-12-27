@@ -98,7 +98,7 @@ function identity(
 ): Identity {
   if (!team)
     throw new Blocked(
-      "无法确定唯一签名团队，请用 --team 指定 Xcode 个人团队的十位 Team ID。",
+      "无法确定唯一签名团队。请在 Xcode → Settings → Apple Accounts 登录，选中个人团队，在 Manage Certificates 中添加 Apple Development 证书。若有多个团队，请用 --team 指定十位 Team ID。",
     );
   if (!/^[A-Z0-9]{10}$/.test(team))
     throw Error("Team ID 应为十位大写字母或数字。");
@@ -143,6 +143,7 @@ export function selectPhone(
   reachable = new Set<string>(),
 ): string {
   const available = new Set<string>();
+  let needsDeveloperMode = false;
   for (const {
     hardwareProperties: hw,
     connectionProperties: connection,
@@ -153,15 +154,22 @@ export function selectPhone(
       !hw.udid ||
       connection?.pairingState !== "paired" ||
       (connection.tunnelState !== "connected" && !reachable.has(hw.udid)) ||
-      props?.developerModeStatus === "disabled"
+      (wanted !== undefined && wanted.toLowerCase() !== hw.udid.toLowerCase())
     )
       continue;
-    if (wanted === undefined || wanted.toLowerCase() === hw.udid.toLowerCase())
-      available.add(hw.udid);
+    if (props?.developerModeStatus === "disabled") {
+      needsDeveloperMode = true;
+      continue;
+    }
+    available.add(hw.udid);
   }
   if (available.size > 1)
     throw new Blocked(
       "发现多部 iPhone。请用 --device 指定 Xcode 中的设备 UDID。",
+    );
+  if (!available.size && needsDeveloperMode)
+    throw new Blocked(
+      "已连接的 iPhone 尚未开启开发者模式。请在指定手机的「设置 → 隐私与安全性 → 开发者模式」开启，重启确认后重新连接。",
     );
   if (!available.size)
     throw new Blocked(
@@ -483,7 +491,7 @@ export function installIPhone(
     const expiration = profileExpiry(app, work, run);
     if (expiration)
       console.log(
-        `本次描述文件到期时间为 ${expiration}，请在到期前重新执行 --install 覆盖更新。`,
+        `本次描述文件到期时间为 ${expiration}，请核对有效期，临近到期时在 Mac 双击「安装或更新家有.command」。`,
       );
     else console.log("未读到描述文件到期时间，请在签名到期前重新覆盖安装。");
   } finally {

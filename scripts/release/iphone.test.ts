@@ -48,7 +48,7 @@ test("choose a single connected, paired iPhone and never silently switch devices
     phone(first),
   ];
   assert.equal(selectPhone(devices), first);
-  assert.throws(() => selectPhone(devices, second), /指定/);
+  assert.throws(() => selectPhone(devices, second), /尚未开启开发者模式/);
   devices.push(phone(second));
   assert.throws(() => selectPhone(devices), /--device/);
   assert.equal(selectPhone(devices, second.toLowerCase()), second);
