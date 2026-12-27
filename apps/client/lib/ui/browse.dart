@@ -43,6 +43,14 @@ extension _Browse on _HomeState {
                 ),
                 const SizedBox(width: 12),
                 Text('${filtered.length} 条', style: hintStyle),
+                if (category == '衣橱') ...[
+                  const SizedBox(width: 10),
+                  FilledButton.tonalIcon(
+                    onPressed: _newOutfit,
+                    icon: const Icon(Icons.layers_outlined, size: 18),
+                    label: const Text('新建搭配'),
+                  ),
+                ],
                 if (category == null && _place == null) ...[
                   const SizedBox(width: 10),
                   TextButton.icon(
@@ -90,7 +98,11 @@ extension _Browse on _HomeState {
         ),
       ),
       if (filtered.isNotEmpty)
-        ItemGrid(items: filtered, controller: controller)
+        ItemGrid(
+          items: filtered,
+          controller: controller,
+          onOutfitSaved: _openOutfits,
+        )
       else
         _empty(_query.isEmpty ? '这里还没有物品' : '没有匹配的物品，换个关键词试试。'),
     ];

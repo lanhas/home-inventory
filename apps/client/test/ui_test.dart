@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:home_inventory/controller.dart';
 import 'package:home_inventory/data/store.dart';
+import 'package:home_inventory/sync.dart' show InventoryAudit, SyncFailure;
 import 'package:home_inventory/ui/home_app.dart';
 import 'package:home_inventory/ui/add_item.dart';
 import 'package:flutter/services.dart';
@@ -43,6 +44,16 @@ class _Controller extends HomeController {
   int retries = 0;
   String? lastCode;
   bool reject = false;
+  InventoryAudit report = const InventoryAudit(0, 0, 0);
+
+  @override
+  Future<InventoryAudit> audit() async {
+    if (reject) throw const SyncFailure('核对时主机记录有变化，请同步后重试');
+    return report;
+  }
+
+  @override
+  DateTime? get lastSync => paired ? DateTime(2026, 12, 27, 14, 23) : null;
 
   @override
   Future<void> add({
@@ -222,6 +233,7 @@ void main() {
     final c = _Controller([scarf]);
     await _load(t, c, size: const Size(1360, 900));
     await _tap(t, '家庭主机');
+    expect(find.text('核对数据'), findsNothing);
     expect(find.text('本机待同步 · 1 条'), findsOneWidget);
     await t.enterText(_input('pair-code'), 'bad');
     await _tap(t, '配对并同步');
@@ -236,6 +248,26 @@ void main() {
     await _tap(t, '更新地址并同步');
     expect(c.lastCode, 'jia1.next');
     expect(c.items, [scarf]);
+  });
+
+  testWidgets('只读核对区分空库、无照片和有照片，失败后撤下旧结论', (t) async {
+    final c = _Controller()..paired = true;
+    await _load(t, c, size: const Size(1000, 750));
+    await _tap(t, '家庭主机');
+    expect(find.textContaining('最近同步 14:23'), findsOneWidget);
+    await _tap(t, '核对数据');
+    expect(find.textContaining('均为空库'), findsOneWidget);
+    c.report = const InventoryAudit(2, 0, 2);
+    await _tap(t, '核对数据');
+    expect(find.textContaining('暂无图片可验证'), findsOneWidget);
+    c.report = const InventoryAudit(3, 2, 3);
+    await _tap(t, '核对数据');
+    expect(find.textContaining('3 条物品、2 张独立图片一致'), findsOneWidget);
+    c.reject = true;
+    await _tap(t, '核对数据');
+    expect(find.textContaining('核对时主机记录有变化'), findsOneWidget);
+    expect(find.textContaining('核对完成'), findsNothing);
+    expect(c.retries, 0);
   });
 
   testWidgets('选择购买日写入独立日期字段', (t) async {

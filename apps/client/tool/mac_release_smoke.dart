@@ -12,6 +12,8 @@ import 'package:home_inventory/controller.dart';
 import 'package:home_inventory/data/store.dart';
 import 'package:home_inventory/sync.dart' as api;
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 const _bindingKey = 'home_inventory_binding_v1';
 const _location = '主卧 / 衣柜 / 上层';
@@ -28,10 +30,39 @@ Future<void> _waitFor(bool Function() condition) async {
   }
 }
 
+// All files stay inside this test bundle's Application Support directory.
+// Only the original input bytes and fixed status lines cross the sandbox.
+Future<Directory> _testRoot(String runId) async {
+  final support = await getApplicationSupportDirectory();
+  _check(p.basename(support.path).endsWith('.smoke'), 'wrong application');
+  return Directory(p.join(support.path, 'smoke-$runId'));
+}
+
+void _loseAcknowledgement(Directory root) {
+  final db = sqlite3.open(
+    p.join(root.path, 'inventory.sqlite'),
+    mode: OpenMode.readWrite,
+  );
+  try {
+    _check(db.select('SELECT op_id FROM outbox').isEmpty, 'unconfirmed upload');
+    final op = db.select('SELECT op_id FROM items').single['op_id'];
+    db.execute('BEGIN IMMEDIATE');
+    db.execute('INSERT INTO outbox(op_id) VALUES (?)', [op]);
+    db.execute('UPDATE sync_state SET last_seq=0');
+    db.execute('COMMIT');
+  } finally {
+    db.dispose();
+  }
+}
+
+Future<void> _report(String status) async {
+  stdout.writeln('HOME_SMOKE $status');
+  await stdout.flush();
+}
+
 Future<void> main() async {
   if (!Platform.isMacOS || !kReleaseMode) exit(2);
   final env = Platform.environment;
-  final dir = env['HOME_SMOKE_DIR'] ?? '';
   final mode = env['HOME_SMOKE_MODE'] ?? '';
   final runId = env['HOME_SMOKE_ID'] ?? '';
   final port = int.tryParse(env['HOME_SMOKE_PORT'] ?? '');
@@ -43,9 +74,7 @@ Future<void> main() async {
         'clean',
         'health',
       }.contains(mode) ||
-      !p.isAbsolute(dir) ||
       !RegExp(r'^[0-9a-f]{32}$').hasMatch(runId) ||
-      !p.basename(dir).startsWith('home-mac-$runId-') ||
       port == null ||
       port < 1 ||
       port > 65535) {
@@ -53,7 +82,6 @@ Future<void> main() async {
   }
 
   WidgetsFlutterBinding.ensureInitialized();
-  final report = File(p.join(dir, '$mode.result'));
   final vault = FlutterSecureStorage(
     mOptions: MacOsOptions(
       accountName: 'app.jiayou.homeInventory.smoke.$runId',
@@ -77,12 +105,25 @@ Future<void> main() async {
       await api.HouseholdSync.checkHealth(endpoint, env['HOME_SMOKE_PIN']!);
     } else if (mode == 'clean') {
       // One key in this run's test service. Never clear the whole keychain.
-      await vault.delete(key: _bindingKey);
-      _check(await vault.read(key: _bindingKey) == null, 'keychain cleanup');
+      try {
+        await vault.delete(key: _bindingKey);
+        _check(await vault.read(key: _bindingKey) == null, 'keychain cleanup');
+      } finally {
+        step = 'sandbox-cleanup';
+        final root = await _testRoot(runId);
+        if (await root.exists()) await root.delete(recursive: true);
+        _check(!await root.exists(), 'test files left behind');
+      }
     } else {
+      step = 'sandbox-directory';
+      final root = await _testRoot(runId);
+      step = 'keychain';
       final prior = await vault.read(key: _bindingKey);
       if (mode == 'pair') {
-        _check(prior == null, 'new service already in use');
+        _check(
+          prior == null && !await root.exists(),
+          'new service already in use',
+        );
       } else {
         _check(
           prior != null &&
@@ -91,7 +132,8 @@ Future<void> main() async {
         );
       }
       step = 'open-store';
-      final store = await ItemStore.open(Directory(p.join(dir, 'client')));
+      if (mode == 'replay') _loseAcknowledgement(root);
+      final store = await ItemStore.open(root);
       final client = LocalHome(store, vault);
       home = client;
       await client.start();
@@ -116,6 +158,12 @@ Future<void> main() async {
         step = 'pair';
         await client.pair(code);
         _check(client.online && client.paired && client.address == url, 'pair');
+        _check(
+          store.familyId == fields['family_id'] &&
+              store.epoch != null &&
+              store.cursor == 0,
+          'first sync did not bind empty household',
+        );
         step = 'keychain-readback';
         _check(await vault.read(key: _bindingKey) != null, 'missing binding');
       } else {
@@ -123,6 +171,8 @@ Future<void> main() async {
         await _waitFor(() => !client.busy);
         if (mode != 'replay') _check(!client.online, 'expected offline');
         if (mode == 'offline') {
+          final picker = File(p.join(root.path, 'picker.png'));
+          await stdin.pipe(picker.openWrite());
           await client.add(
             name: '格纹围巾',
             category: '衣橱',
@@ -130,8 +180,9 @@ Future<void> main() async {
             location: _location,
             tags: ['冬季'],
             purchasedOn: '2026-11-05',
-            photoPath: p.join(dir, 'picker.png'),
+            photoPath: picker.path,
           );
+          await picker.delete();
           await _waitFor(() => !client.busy);
         }
         final item = client.items.single;
@@ -151,7 +202,7 @@ Future<void> main() async {
         }
         if (mode == 'retry') {
           step = 'automatic-retry';
-          await File(p.join(dir, 'ready')).create();
+          await _report('READY');
           // Python starts the hub. Do not trigger a manual client sync.
           await _waitFor(() => client.online && !client.busy);
         }
@@ -164,13 +215,21 @@ Future<void> main() async {
             'acknowledgement',
           );
         }
+        if (mode == 'replay') {
+          step = 'inventory-audit';
+          final audit = await client.audit();
+          _check(
+            audit.records == 1 && audit.photos == 1 && audit.seq == 1,
+            'audit totals',
+          );
+        }
       }
     }
-    await report.writeAsString('PASS', flush: true);
+    await _report('PASS');
     result = 0;
   } catch (error) {
     // Keep all exception text, stack traces and credentials out of reports.
-    await report.writeAsString('FAIL $step ${error.runtimeType}', flush: true);
+    await _report('FAIL $step ${error.runtimeType}');
   } finally {
     // Cover an abrupt application exit with the SQLite WAL still open.
     if (mode != 'offline' || result != 0) home?.dispose();

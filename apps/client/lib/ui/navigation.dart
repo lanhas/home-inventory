@@ -84,6 +84,7 @@ extension _Navigation on _HomeState {
                   entry(_Page.ask),
                   entry(_Page.inventory, count: items.length),
                   entry(_Page.places),
+                  entry(_Page.outfits, count: controller.outfits.length),
                   const Padding(
                     padding: EdgeInsets.fromLTRB(14, 26, 12, 10),
                     child: Text(
@@ -206,6 +207,7 @@ extension _Navigation on _HomeState {
               tab(_Page.ask),
               tab(_Page.inventory),
               tab(null),
+              tab(_Page.outfits),
               tab(_Page.categories),
               tab(_Page.places),
             ],

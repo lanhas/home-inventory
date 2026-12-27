@@ -9,6 +9,15 @@ import 'data/store.dart';
 
 typedef Json = Map<String, dynamic>;
 
+/// v1 has an append-only change feed. An audit re-reads the feed and the
+/// distinct media files without updating either replica or its cursor.
+class InventoryAudit {
+  const InventoryAudit(this.records, this.photos, this.seq);
+  final int records;
+  final int photos;
+  final int seq;
+}
+
 class SyncFailure implements Exception {
   final String message;
   final int? httpStatus;
@@ -153,6 +162,92 @@ class _Channel {
 class HouseholdSync {
   final ItemStore store;
   HouseholdSync(this.store);
+
+  Future<InventoryAudit> audit(Binding binding) async {
+    final channel = _Channel(binding.target, binding.token);
+    try {
+      final family = binding.target.family;
+      final epoch = store.epoch;
+      bool sameHome(Json data) =>
+          epoch != null &&
+          family == store.familyId &&
+          data['family_id'] == family &&
+          data['epoch'] == epoch;
+      final status = await channel.json('/v1/sync/status');
+      if (!sameHome(status)) {
+        throw const SyncFailure('尚未完成同一家庭的同步，请先核对主机并同步');
+      }
+      final head = status['latest_seq'];
+      if (head is! int ||
+          head < 0 ||
+          head != store.cursor ||
+          store.pending().isNotEmpty) {
+        throw const SyncFailure('本机与主机的同步进度不同，请先点「立即同步」再核对');
+      }
+      final local = {for (final item in store.list()) item.id: item};
+      final media = <String>{};
+      final count = local.length;
+      var after = 0;
+      // Even an empty replica needs an authenticated read of the change feed.
+      while (true) {
+        final page = await channel.json(
+          '/v1/sync/changes?after=$after&limit=100',
+        );
+        if (!sameHome(page)) throw const SyncFailure('核对时主机身份发生变化');
+        final changes = (page['changes'] as List).cast<Json>();
+        for (final change in changes) {
+          final seq = change['seq'];
+          if (seq is! int ||
+              seq <= after ||
+              seq > head ||
+              change['revision'] != 1) {
+            throw const SyncFailure('核对时主机记录有变化，请同步后重试');
+          }
+          final remote = change['item'] as Json;
+          final item = local.remove(remote['id']);
+          if (item == null ||
+              item.toJson().entries.any(
+                (e) =>
+                    !remote.containsKey(e.key) ||
+                    jsonEncode(remote[e.key]) != jsonEncode(e.value),
+              )) {
+            throw const SyncFailure('本机和主机物品明细不一致，请保留本机数据并检查');
+          }
+          final hash = item.photoHash;
+          if (hash.isNotEmpty && media.add(hash)) {
+            final file = File(store.mediaPath(hash));
+            if (!await file.exists() ||
+                (await sha256.bind(file.openRead()).first).toString() != hash) {
+              throw const SyncFailure('本机图片缺失或损坏，请保留主机原图');
+            }
+            final bytes = await channel.call('GET', '/v1/media/$hash');
+            if (sha256.convert(bytes).toString() != hash) {
+              throw const SyncFailure('家庭主机的图片与记录不一致，请检查主机备份');
+            }
+          }
+          after = seq;
+        }
+        if (page['next_seq'] != after ||
+            (page['has_more'] == true && changes.isEmpty)) {
+          throw const SyncFailure('主机返回的核对进度异常');
+        }
+        if (page['has_more'] != true) break;
+      }
+      final end = await channel.json('/v1/sync/status');
+      if (!sameHome(end) ||
+          end['latest_seq'] != head ||
+          store.cursor != head ||
+          store.pending().isNotEmpty) {
+        throw const SyncFailure('核对期间有新改动，请同步后重新核对');
+      }
+      if (after != head || local.isNotEmpty) {
+        throw const SyncFailure('两端的记录数量或同步位置不同，请保留数据并检查');
+      }
+      return InventoryAudit(count, media.length, after);
+    } finally {
+      channel.close();
+    }
+  }
 
   /// Test the same transport as pairing without reading a device credential,
   /// sending an invitation or opening the local inventory.

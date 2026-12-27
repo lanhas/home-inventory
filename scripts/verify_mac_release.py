@@ -16,14 +16,12 @@ from pathlib import Path
 import plistlib
 import secrets
 import select
-import shutil
 import signal
 import sqlite3
 import ssl
 import subprocess
 import sys
 import tempfile
-import time
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / ".build/macos-smoke/家有联调.app"
@@ -57,34 +55,34 @@ def serve(hub, work, port):
 
 
 def run_client(binary, hub, work, run_id, port, mode, invite=None, lan_ip=None, pin=None):
-    env = dict(os.environ, HOME_SMOKE_MODE=mode, HOME_SMOKE_DIR=str(work),
+    env = dict(os.environ, HOME_SMOKE_MODE=mode,
                HOME_SMOKE_PORT=str(port), HOME_SMOKE_ID=run_id)
     if mode == "health":
         env["HOME_SMOKE_LAN_IP"] = str(lan_ip)
         env["HOME_SMOKE_PIN"] = pin
-    with subprocess.Popen([binary], cwd=work, env=env, stdin=subprocess.PIPE,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+    # The CLI drives the test over pipes only. The signed app creates and
+    # cleans its own disposable store inside the smoke bundle's sandbox.
+    with subprocess.Popen([binary], env=env, stdin=subprocess.PIPE, bufsize=0,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         try:
-            if invite is not None:
-                proc.stdin.write(invite)
-            proc.stdin.close()
             if mode == "retry":
-                deadline = time.monotonic() + 35
-                while not (work / "ready").exists():
-                    if proc.poll() is not None:
-                        break
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError("Offline queue restore timed out")
-                    time.sleep(0.1)
-                if (work / "ready").exists():
+                if not select.select([proc.stdout], [], [], 35)[0]:
+                    raise RuntimeError("Offline queue restore timed out")
+                first = proc.stdout.readline()
+                if first.strip() == b"HOME_SMOKE READY":
                     # Only the hub restarts. The client schedules its own retry.
                     with serve(hub, work, port):
-                        proc.wait(timeout=40)
-            proc.wait(timeout=45)
-            report = work / f"{mode}.result"
-            outcome = report.read_text() if report.is_file() else "no result"
-            if proc.returncode != 0 or outcome != "PASS":
-                raise RuntimeError(f"Mac Release {mode}: exit {proc.returncode}, {outcome}")
+                        output, _ = proc.communicate(timeout=40)
+                else:
+                    output = first
+                    proc.wait(timeout=5)
+            else:
+                payload = SAMPLE.read_bytes() if mode == "offline" else invite
+                output, _ = proc.communicate(input=payload, timeout=45)
+            signals = [s for s in output.splitlines() if s.startswith(b"HOME_SMOKE ")]
+            if proc.returncode != 0 or signals != [b"HOME_SMOKE PASS"]:
+                failure = next((s for s in signals if s.startswith(b"HOME_SMOKE FAIL ")), b"no result")
+                raise RuntimeError(f"Mac Release {mode}: exit {proc.returncode}, {failure!r}")
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -93,10 +91,8 @@ def run_client(binary, hub, work, run_id, port, mode, invite=None, lan_ip=None, 
 
 def verify(binary, hub, work, run_id):
     host = work / "host"
-    source = work / "picker.png"
-    shutil.copyfile(SAMPLE, source)
     subprocess.run([hub, "init-db", "-data", host], check=True, stdout=subprocess.DEVNULL)
-    db_path = work / "client/inventory.sqlite"
+    uri = (host / "inventory.sqlite").as_uri() + "?mode=ro"
 
     def client(mode, invite=None):
         run_client(binary, hub, work, run_id, port, mode, invite)
@@ -111,26 +107,25 @@ def verify(binary, hub, work, run_id):
             client("pair", invite)
             del invite
         client("offline")
-        source.unlink()
-        with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
-            [(op_id,)] = db.execute("SELECT op_id FROM outbox")
         client("retry")
-
-        # Replay exactly the same operation after a lost acknowledgement.
-        # Only modify the disposable client, never the host.
-        with closing(sqlite3.connect(db_path.as_uri() + "?mode=rw", uri=True)) as db:
-            with db:
-                if db.execute("SELECT COUNT(*) FROM outbox").fetchone() != (0,):
-                    raise RuntimeError("Retry did not acknowledge the upload")
-                db.execute("INSERT INTO outbox(op_id) VALUES (?)", (op_id,))
-                db.execute("UPDATE sync_state SET last_seq=0")
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            [(op_id,)] = db.execute("SELECT op_id FROM op_receipts")
         with serve(hub, work, port):
             client("replay")
+            # Cross-check the same read-only report used on the Windows hub
+            # while the real Go service still has the disposable database open.
+            summary = json.loads(subprocess.check_output([
+                sys.executable, "-I", "-B", ROOT / "scripts/check_sync.py",
+                "--data", host,
+            ], timeout=15))
+            if (summary["paired"]["macos"] != 1 or summary["receipts"]["macos"] != 1 or
+                    any(summary[key] != 1 for key in ("items", "photos", "changes", "latest_seq"))):
+                raise RuntimeError("Aggregate counts did not match the Mac upload")
+            print("PASS read-only host report matches Mac registration and single upload")
     finally:
         if port:
             client("clean")
 
-    uri = (host / "inventory.sqlite").as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         for table in ["devices", "items", "media", "op_receipts", "changelog"]:
             if db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() != (1,):
@@ -146,8 +141,8 @@ def verify(binary, hub, work, run_id):
         if (hashlib.sha256(expected).hexdigest() != photo or item["photo_hash"] != photo or
                 (host / "media" / photo).read_bytes() != expected):
             raise RuntimeError("Photo differs from original")
-    print("PASS restored Keychain pairing, automatic retry, replay deduplication, "
-          "one receipt and byte-identical photo")
+    print("PASS sandboxed Keychain pairing, automatic retry, replay deduplication, "
+          "audit, one receipt and byte-identical photo")
 
 
 if __name__ == "__main__":
@@ -166,6 +161,11 @@ if __name__ == "__main__":
     info = plistlib.loads((binary.parents[1] / "Info.plist").read_bytes())
     if not info.get("CFBundleIdentifier", "").endswith(".smoke"):
         parser.error("Refusing to launch a non-test app; use build_macos.py --smoke")
+    signed = subprocess.check_output(
+        ["codesign", "-d", "--entitlements", "-", "--xml", args.app], stderr=subprocess.DEVNULL)
+    expected = plistlib.loads((ROOT / "apps/client/macos/Runner/Release.entitlements").read_bytes())
+    if not expected.get("com.apple.security.app-sandbox") or plistlib.loads(signed) != expected:
+        parser.error("Rebuild --smoke with the same sandbox entitlements as the Release client")
     if not args.health_only and not args.hub.is_file():
         parser.error("Build .build/homehub first or provide --hub")
     if bool(args.public_cert) != bool(args.lan_ip) or (args.health_only and not args.public_cert):

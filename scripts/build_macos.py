@@ -115,8 +115,8 @@ def build(smoke: bool):
             *(["-D", "SMOKE_TEST"] if smoke else []),
             ROOT / "packaging/macos/main.swift", MACOS / "Flutter/GeneratedPluginRegistrant.swift",
             *objects, "-o", executable)
-        entitlements = [] if smoke else ["--entitlements", MACOS / "Runner/Release.entitlements"]
-        run("codesign", "--force", "--sign", "-", "--timestamp=none", *entitlements, app)
+        run("codesign", "--force", "--sign", "-", "--timestamp=none",
+            "--entitlements", MACOS / "Runner/Release.entitlements", app)
         run("codesign", "--verify", "--deep", "--strict", app)
         destination = work / app.name
         if destination.exists():

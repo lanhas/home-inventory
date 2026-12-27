@@ -46,6 +46,39 @@ class _HostPanelState extends State<_HostPanel> {
   String? _error;
   bool _working = false;
   bool _changeAddress = false;
+  bool _auditing = false;
+  String? _auditResult;
+
+  String _clock(DateTime date) => MaterialLocalizations.of(
+    context,
+  ).formatTimeOfDay(TimeOfDay.fromDateTime(date), alwaysUse24HourFormat: true);
+
+  Future<void> _verify() async {
+    if (_working || widget.controller.busy) return;
+    setState(() {
+      _auditing = _working = true;
+      _error = _auditResult = null;
+    });
+    try {
+      final report = await widget.controller.audit();
+      if (!mounted) return;
+      final summary = switch ((report.records, report.photos)) {
+        (0, _) => '本机和主机均为空库，尚无物品或图片可验证。',
+        (_, 0) => '${report.records} 条物品一致，暂无图片可验证（变更序号 ${report.seq}）。',
+        _ =>
+          '${report.records} 条物品、${report.photos} 张独立图片一致（变更序号 ${report.seq}）。',
+      };
+      _auditResult = '${_clock(DateTime.now())} 核对完成 · $summary';
+    } catch (e) {
+      if (mounted) _error = e.toString().replaceFirst('Exception: ', '');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _auditing = _working = false;
+        });
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -79,6 +112,7 @@ class _HostPanelState extends State<_HostPanel> {
     setState(() {
       _working = true;
       _error = null;
+      _auditResult = null;
     });
     try {
       if (controller.paired && !_changeAddress) {
@@ -138,6 +172,11 @@ class _HostPanelState extends State<_HostPanel> {
                             color: controller.online ? pine : amber,
                           ),
                         ),
+                        if (controller.lastSync case final last?)
+                          Text(
+                            '最近同步 ${_clock(last)} · 本机 ${controller.items.length} 条物品',
+                            style: hintStyle,
+                          ),
                       ],
                     ),
                   ),
@@ -204,10 +243,25 @@ class _HostPanelState extends State<_HostPanel> {
                 _changeAddress
                     ? (disabled ? '更新中…' : '更新地址并同步')
                     : controller.paired
-                    ? (disabled ? '同步中…' : '立即同步')
+                    ? (disabled && !_auditing ? '同步中…' : '立即同步')
                     : (disabled ? '连接中…' : '配对并同步'),
               ),
             ),
+            if (controller.paired && !_changeAddress) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: disabled ? null : _verify,
+                icon: const Icon(Icons.fact_check_outlined, size: 18),
+                label: Text(_auditing ? '正在核对…' : '核对数据'),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _auditResult ?? '只读核对本机和主机的物品与完整图片。搭配仅保存在本机。',
+                style: _auditResult == null
+                    ? hintStyle
+                    : hintStyle.copyWith(color: pine),
+              ),
+            ],
             if (_error != null) WarningText(_error!),
             const Divider(height: 36),
             Text(

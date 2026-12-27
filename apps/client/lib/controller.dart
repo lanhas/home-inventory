@@ -13,6 +13,15 @@ import 'sync_loop.dart';
 
 abstract class HomeController extends ChangeNotifier {
   List<Item> get items;
+  List<Outfit> get outfits => const [];
+  void saveOutfit({
+    String? id,
+    required String name,
+    required List<String> itemIds,
+  }) => throw UnsupportedError('无法保存搭配');
+  void deleteOutfit(String id) => throw UnsupportedError('无法移除搭配');
+  Future<api.InventoryAudit> audit() => throw const api.SyncFailure('当前无法核对库存');
+  DateTime? get lastSync => null;
   String get status;
   bool get paired;
   bool get busy;
@@ -49,6 +58,10 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
   bool get paired => _binding != null;
   @override
   List<Item> items;
+  @override
+  List<Outfit> outfits;
+  @override
+  DateTime? lastSync;
   String _message = '尚未配对';
   @override
   String get status {
@@ -59,7 +72,26 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
 
   LocalHome(this.store, this._secrets)
     : _sync = api.HouseholdSync(store),
-      items = store.list();
+      items = store.list(),
+      outfits = store.listOutfits();
+
+  @override
+  void saveOutfit({
+    String? id,
+    required String name,
+    required List<String> itemIds,
+  }) {
+    store.saveOutfit(id: id, name: name, itemIds: itemIds);
+    outfits = store.listOutfits();
+    _changed();
+  }
+
+  @override
+  void deleteOutfit(String id) {
+    store.deleteOutfit(id);
+    outfits = store.listOutfits();
+    _changed();
+  }
 
   static Future<LocalHome> open() async {
     final support = await getApplicationSupportDirectory();
@@ -81,6 +113,9 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
     try {
       final raw = await _secrets.read(key: _key);
       if (raw != null) _binding = api.Binding.decode(raw);
+      if (raw == null && store.familyId != null) {
+        _message = '本机曾同步过，但未找到配对凭据。请重新配对原家庭';
+      }
     } catch (_) {
       _message = '无法读取系统凭证，请检查权限';
     }
@@ -205,7 +240,11 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
         existing: _binding,
       );
       try {
-        await _secrets.write(key: _key, value: result.encode());
+        final encoded = result.encode();
+        await _secrets.write(key: _key, value: encoded);
+        if (await _secrets.read(key: _key) != encoded) {
+          throw StateError('无法恢复刚保存的配对');
+        }
       } catch (_) {
         throw const api.SyncFailure('系统凭证保存失败。请检查权限后重新生成配对码');
       }
@@ -236,12 +275,29 @@ class LocalHome extends HomeController with WidgetsBindingObserver {
     await _loop.request();
   }
 
+  @override
+  Future<api.InventoryAudit> audit() async {
+    if (busy) throw const api.SyncFailure('正在同步，请稍后再核对');
+    final binding = _binding;
+    if (binding == null) throw const api.SyncFailure('请先配对家庭主机');
+    busy = true;
+    _changed();
+    try {
+      return await _sync.audit(binding);
+    } catch (e) {
+      throw api.SyncFailure(_explain(e));
+    } finally {
+      _finish();
+    }
+  }
+
   Future<bool> _pass() async {
     if (_disposed || !paired || busy) return false;
     busy = true;
     _changed();
     try {
       await _sync.run(_binding!);
+      lastSync = DateTime.now();
       _message = '已同步';
       online = true;
       return true;

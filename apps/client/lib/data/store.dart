@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 part 'item.dart';
 part 'media.dart';
+part 'outfit.dart';
 
 /// One durable local inventory for one household. The v1 protocol is
 /// append-only, so the immutable item payload also serves as the retry body.
@@ -32,8 +33,8 @@ class ItemStore {
       db.execute('PRAGMA synchronous = FULL');
       store._transaction(() {
         if (db.userVersion > 1) throw StateError('本地数据库版本较新，请升级应用');
-        if (db.userVersion == 1) return;
-        db.execute('''
+        if (db.userVersion == 0) {
+          db.execute('''
           CREATE TABLE items (
             id TEXT PRIMARY KEY NOT NULL,
             op_id TEXT NOT NULL UNIQUE,
@@ -50,8 +51,11 @@ class ItemStore {
             epoch TEXT NOT NULL,
             last_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_seq >= 0)
           );
-        ''');
-        db.userVersion = 1;
+          ''');
+          db.userVersion = 1;
+        }
+        // Additive, device-only tables. Older v1 clients ignore these tables.
+        db.execute(_outfitSchema);
       });
       return store;
     } catch (_) {
@@ -122,6 +126,27 @@ class ItemStore {
   ''')
       .map((row) => _decode(row, pending: row['pending'] == 1))
       .toList();
+
+  List<Outfit> listOutfits() => _readOutfits(_db);
+
+  Outfit saveOutfit({
+    String? id,
+    required String name,
+    required List<String> itemIds,
+  }) {
+    final outfit = Outfit(
+      id: id ?? const Uuid().v4(),
+      name: name.trim(),
+      itemIds: List.unmodifiable(itemIds),
+    );
+    _transaction(() => _writeOutfit(_db, outfit, create: id == null));
+    return outfit;
+  }
+
+  void deleteOutfit(String id) {
+    // The single statement also removes its links via ON DELETE CASCADE.
+    _db.execute('DELETE FROM local_outfits WHERE id = ?', [id]);
+  }
 
   List<({String opId, Item item})> pending() => _db
       .select('''

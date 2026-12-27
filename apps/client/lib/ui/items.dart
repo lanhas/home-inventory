@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
 import '../data/store.dart';
 import 'design.dart';
+import 'lookup.dart';
+
+part 'outfits.dart';
 
 class ItemGrid extends StatelessWidget {
   const ItemGrid({
@@ -12,11 +15,17 @@ class ItemGrid extends StatelessWidget {
     required this.items,
     required this.controller,
     this.recent = false,
-  });
+    this.onOutfitSaved,
+    this.selected,
+    this.onSelect,
+  }) : assert((selected == null) == (onSelect == null));
 
   final List<Item> items;
   final HomeController controller;
   final bool recent;
+  final VoidCallback? onOutfitSaved;
+  final Set<String>? selected;
+  final ValueChanged<String>? onSelect;
 
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
@@ -47,8 +56,17 @@ class ItemGrid extends StatelessWidget {
           final place = item.location.isEmpty
               ? '未设位置'
               : item.location.replaceAll(RegExp(r'\s*[/＞>]\s*'), ' · ');
+          final checked = selected?.contains(item.id);
           return InkWell(
-            onTap: () => showDetail(context, controller, item),
+            key: ValueKey('item-${item.id}'),
+            onTap: checked != null
+                ? () => onSelect!(item.id)
+                : () => showDetail(
+                    context,
+                    controller,
+                    item,
+                    onOutfitSaved: onOutfitSaved,
+                  ),
             borderRadius: BorderRadius.circular(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -56,8 +74,43 @@ class ItemGrid extends StatelessWidget {
                 Stack(
                   children: [
                     AspectRatio(aspectRatio: 1, child: _Cover(item: item)),
+                    if (checked == true)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: Border.all(color: pine, width: 2),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (item.pending)
                       const Positioned(top: 8, left: 8, child: _Pending()),
+                    if (checked != null)
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: Semantics(
+                          checked: checked,
+                          child: Container(
+                            width: 23,
+                            height: 23,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: checked ? pine : Colors.white,
+                              border: Border.all(color: checked ? pine : line),
+                            ),
+                            child: checked
+                                ? const Icon(
+                                    Icons.check_rounded,
+                                    size: 17,
+                                    color: Colors.white,
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 9),
@@ -179,8 +232,9 @@ Future<void> showPhoto(BuildContext context, String path) => showDialog<void>(
 Future<void> showDetail(
   BuildContext context,
   HomeController controller,
-  Item item,
-) => showDialog<void>(
+  Item item, {
+  VoidCallback? onOutfitSaved,
+}) => showDialog<void>(
   context: context,
   builder: (context) => ListenableBuilder(
     listenable: controller,
@@ -230,7 +284,23 @@ Future<void> showDetail(
                   ],
                 ),
               );
-              final details = _Fields(item: current);
+              final details = _Fields(
+                item: current,
+                outfits: controller.outfits.where(
+                  (o) => o.itemIds.contains(current.id),
+                ),
+                compose: (outfit) async {
+                  final saved = await showOutfitEditor(
+                    context,
+                    controller,
+                    initial: current,
+                    outfit: outfit,
+                  );
+                  if (!saved || !context.mounted) return;
+                  Navigator.pop(context);
+                  onOutfitSaved?.call();
+                },
+              );
               return wide
                   ? Row(
                       children: [
@@ -256,8 +326,14 @@ Future<void> showDetail(
 );
 
 class _Fields extends StatelessWidget {
-  const _Fields({required this.item});
+  const _Fields({
+    required this.item,
+    required this.compose,
+    required this.outfits,
+  });
   final Item item;
+  final Iterable<Outfit> outfits;
+  final ValueChanged<Outfit?> compose;
 
   @override
   Widget build(BuildContext context) {
@@ -324,6 +400,29 @@ class _Fields extends StatelessWidget {
           ),
         if (item.photoHash.isNotEmpty && item.photoPath == null)
           const WarningText('照片尚未下载，连接家庭主机后重试同步。'),
+        if (item.category == '衣橱') ...[
+          if (outfits.isNotEmpty)
+            row(
+              '已有搭配',
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final outfit in outfits)
+                    ActionChip(
+                      label: Text(outfit.name, overflow: TextOverflow.ellipsis),
+                      onPressed: () => compose(outfit),
+                    ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () => compose(null),
+            icon: const Icon(Icons.layers_outlined, size: 18),
+            label: const Text('用它搭配'),
+          ),
+        ],
       ],
     );
   }

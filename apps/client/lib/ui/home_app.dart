@@ -34,7 +34,8 @@ enum _Page {
   ask('问一问', Icons.chat_bubble_outline_rounded),
   inventory('全部物品', Icons.grid_view_rounded),
   categories('全部分类', Icons.category_outlined),
-  places('存放位置', Icons.location_on_outlined);
+  places('存放位置', Icons.location_on_outlined),
+  outfits('我的搭配', Icons.layers_outlined);
 
   const _Page(this.label, this.icon);
   final String label;
@@ -116,6 +117,13 @@ class _HomeState extends State<_Home> {
       ..showSnackBar(
         const SnackBar(content: Text('已保存到本机'), duration: Duration(seconds: 2)),
       );
+  }
+
+  void _openOutfits() => _go(_Page.outfits);
+
+  Future<void> _newOutfit() async {
+    final saved = await showOutfitEditor(context, controller);
+    if (saved && mounted) _openOutfits();
   }
 
   bool _inSection(Item item) =>
@@ -238,6 +246,16 @@ class _HomeState extends State<_Home> {
                                       false,
                                     ),
                                     _Page.places => _directory(items, true),
+                                    _Page.outfits => [
+                                      OutfitCollection(
+                                        controller: controller,
+                                        onCreate: _newOutfit,
+                                        openWardrobe: () => _go(
+                                          _Page.inventory,
+                                          category: '衣橱',
+                                        ),
+                                      ),
+                                    ],
                                   },
                                   const SliverToBoxAdapter(
                                     child: SizedBox(height: 40),

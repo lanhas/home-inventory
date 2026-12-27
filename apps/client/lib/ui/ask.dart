@@ -87,9 +87,9 @@ extension _Questions on _HomeState {
             padding: const EdgeInsets.symmetric(horizontal: 11),
             minimumSize: const Size(0, 37),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-              fontSize: wide ? 13 : 12,
-            ),
+            textStyle: Theme.of(
+              context,
+            ).textTheme.labelLarge?.copyWith(fontSize: wide ? 13 : 12),
           ),
           icon: Icon(icon, size: 15, color: color),
           label: Text(title),
@@ -207,7 +207,12 @@ extension _Questions on _HomeState {
         ),
       ),
       if (list.isNotEmpty)
-        ItemGrid(items: list, controller: controller, recent: !querying)
+        ItemGrid(
+          items: list,
+          controller: controller,
+          recent: !querying,
+          onOutfitSaved: _openOutfits,
+        )
       else if (!querying)
         _empty('还没有记录，从家里的第一件物品开始吧。', connect: !controller.paired),
     ];

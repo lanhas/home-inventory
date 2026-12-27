@@ -158,9 +158,28 @@ Future<void> main(List<String> args) async {
     final phone = await open(a);
     final mac = await open(b);
     final win = await open(c);
-    final one = await pair(phone, 'iPhone'),
-        two = await pair(mac, 'Mac'),
-        three = await pair(win, 'Windows');
+    final one = await pair(phone, 'ios'),
+        two = await pair(mac, 'macos'),
+        three = await pair(win, 'windows');
+    final macSync = HouseholdSync(mac);
+    final winSync = HouseholdSync(win);
+    final empty = await macSync.audit(two);
+    check(
+      empty.records == 0 && empty.photos == 0 && empty.seq == 0,
+      'empty inventory did not verify correctly',
+    );
+    Future<void> expectMismatch(String state) async {
+      try {
+        await macSync.audit(two);
+        throw StateError('audit accepted $state');
+      } on SyncFailure catch (error) {
+        check(
+          error.httpStatus == null,
+          'transport failure during $state check',
+        );
+      }
+    }
+
     final invalid = jsonDecode(one.encode()) as Json;
     invalid['pin'] = '0' * 64;
     try {
@@ -232,6 +251,11 @@ Future<void> main(List<String> args) async {
     await start();
     await uploader.run(one);
     await uploader.run(one);
+    await expectMismatch('stale replica');
+    check(
+      mac.cursor == 0 && mac.list().isEmpty,
+      'audit wrote to stale replica',
+    );
     await Future.wait([
       HouseholdSync(mac).run(two),
       HouseholdSync(win).run(three),
@@ -259,6 +283,113 @@ Future<void> main(List<String> args) async {
     stdout.writeln(
       'PASS real TLS, hub restart, duplicate retry, 3 SQLite replicas, 1 item, 1 receipt, 1 log, byte-identical photo',
     );
+    // These databases, files and bindings are disposable test fixtures only.
+    await start();
+    final first = await macSync.audit(two);
+    check(
+      first.records == 1 && first.photos == 1 && first.seq == 1,
+      'initial audit',
+    );
+    final localPhoto = File(mac.list().single.photoPath!);
+    await localPhoto.writeAsBytes([1, 2, 3], flush: true);
+    await expectMismatch('damaged local cover');
+    check(await localPhoto.length() == 3, 'audit silently overwrote a cover');
+    await localPhoto.writeAsBytes(await picture.readAsBytes(), flush: true);
+    final fixture = sqlite3.open(p.join(b.path, 'inventory.sqlite'));
+    final original =
+        fixture.select('SELECT payload FROM items').single['payload'] as String;
+    fixture.execute('UPDATE items SET payload=?', [
+      jsonEncode({...jsonDecode(original) as Map, 'location': '错误位置'}),
+    ]);
+    await expectMismatch('modified location');
+    fixture.execute('UPDATE items SET payload=?', [original]);
+    fixture.dispose();
+    // Use a different PNG in each direction. A shared fixture already cached
+    // on every device would hide a missing upload or download.
+    final fromMac = File('../../docs/phase-1/first-launch.png');
+    final fromWindows = File('../../docs/phase-1/offline-query.png');
+    final jacket = await mac.add(
+      name: '羊绒外套',
+      category: '衣橱',
+      subcategory: '外套',
+      location: '主卧 / 衣柜 / 挂衣区',
+      tags: ['通勤'],
+      purchasedOn: '2026-10-01',
+      photoPath: fromMac.path,
+    );
+    await expectMismatch('pending addition');
+    check(mac.pending().single.item.id == jacket.id, 'audit altered outbox');
+    await macSync.run(two);
+    await winSync.run(three);
+    check(
+      win.list().any(
+        (i) =>
+            i.id == jacket.id &&
+            i.location == jacket.location &&
+            i.photoHash == jacket.photoHash,
+      ),
+      'Mac to Windows replica',
+    );
+    final hat = await win.add(
+      name: '棒球帽',
+      category: '衣橱',
+      subcategory: '帽子',
+      location: '玄关 / 置物架',
+      tags: ['出门'],
+      purchasedOn: '',
+      photoPath: fromWindows.path,
+    );
+    await winSync.run(three);
+    await macSync.run(two);
+    check(
+      mac.list().any(
+        (i) =>
+            i.id == hat.id &&
+            i.location == hat.location &&
+            i.photoHash == hat.photoHash,
+      ),
+      'Windows to Mac replica',
+    );
+    mac.saveOutfit(name: '周末', itemIds: [jacket.id, hat.id]);
+    await macSync.run(two);
+    await winSync.run(three);
+    for (final audit in [
+      await macSync.audit(two),
+      await winSync.audit(three),
+    ]) {
+      check(
+        audit.records == 3 && audit.photos == 3 && audit.seq == 3,
+        'final snapshot mismatch',
+      );
+    }
+    check(
+      mac.listOutfits().single.name == '周末' && win.listOutfits().isEmpty,
+      'local outfit scope',
+    );
+    stdout.writeln(
+      'PASS isolated Mac/Windows replicas in both directions, read-only audit, image/metadata mismatch detection, local outfits',
+    );
+    // Cross the 100-change page boundary. Reuse a single photo once to
+    // distinguish number of items from number of distinct media blobs.
+    for (var i = 0; i < 98; i++) {
+      await win.add(
+        name: '分页样本 $i',
+        category: '其他物品',
+        subcategory: '待整理',
+        location: '储藏间',
+        tags: const [],
+        purchasedOn: '',
+        photoPath: i == 97 ? fromWindows.path : null,
+      );
+    }
+    await winSync.run(three);
+    await uploader.run(one);
+    final paged = await uploader.audit(one);
+    check(
+      paged.records == 101 && paged.photos == 3 && paged.seq == 101,
+      'incomplete multi-page audit or duplicate image count',
+    );
+    stdout.writeln('PASS read-only audit across 101 items and 3 unique images');
   } finally {
     await stop();
     for (final s in stores) {

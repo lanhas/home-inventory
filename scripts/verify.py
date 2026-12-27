@@ -19,6 +19,7 @@ def run(folder, *command, **settings):
     subprocess.run(command, cwd=folder, env={**os.environ, **settings}, check=True)
 
 
+run(root, sys.executable, "-I", "-B", "scripts/test_check_sync.py")
 run(hub, "go", "test", "-count=1", "./...")
 run(hub, "go", "vet", "./...")
 run(hub, "go", "build", "-trimpath", "-o", str(binary), "./cmd/homehub", CGO_ENABLED="0")
