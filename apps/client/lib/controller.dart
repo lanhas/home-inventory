@@ -25,6 +25,7 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
   bool get paired => _binding != null;
   List<Item> items;
   List<Outfit> outfits;
+  Map<String, Item> conflicts;
   DateTime? lastSync;
   String _message = '尚未配对';
   String get status {
@@ -36,6 +37,7 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
   LocalHome(this.store, this._secrets)
     : _sync = api.HouseholdSync(store),
       items = store.list(),
+      conflicts = store.conflicts(),
       outfits = store.listOutfits();
 
   void saveOutfit({
@@ -139,7 +141,7 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> add({
+  Future<Item> add({
     required String name,
     required String category,
     required String subcategory,
@@ -147,18 +149,55 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
     required List<String> tags,
     required String purchasedOn,
     String? photoPath,
-  }) async {
-    final portable = await _portable(photoPath);
+  }) => _saveItem(
+    photoPath,
+    (portable) => store.add(
+      name: name,
+      category: category,
+      subcategory: subcategory,
+      location: location,
+      tags: tags,
+      purchasedOn: purchasedOn,
+      photoPath: portable,
+    ),
+  );
+
+  Future<Item> edit({
+    required String id,
+    required String expectedKey,
+    required String name,
+    required String category,
+    required String subcategory,
+    required String location,
+    required List<String> tags,
+    required String purchasedOn,
+    required bool removePhoto,
+    String? photoPath,
+  }) => _saveItem(
+    photoPath,
+    (portable) => store.edit(
+      id: id,
+      expectedKey: expectedKey,
+      name: name,
+      category: category,
+      subcategory: subcategory,
+      location: location,
+      tags: tags,
+      purchasedOn: purchasedOn,
+      photoPath: portable,
+      removePhoto: removePhoto,
+    ),
+  );
+
+  Future<Item> _saveItem(
+    String? photoPath,
+    Future<Item> Function(String?) write,
+  ) async {
+    String? portable;
+    final Item item;
     try {
-      await store.add(
-        name: name,
-        category: category,
-        subcategory: subcategory,
-        location: location,
-        tags: tags,
-        purchasedOn: purchasedOn,
-        photoPath: portable,
-      );
+      portable = await _portable(photoPath);
+      item = await write(portable);
     } on FileSystemException {
       throw const FormatException('照片保存失败，请检查可用空间后重试');
     } finally {
@@ -170,9 +209,26 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
     }
-    items = store.list();
-    _changed();
+    _reload();
     unawaited(sync());
+    return item;
+  }
+
+  void resolveConflict({
+    required String id,
+    required String remoteKey,
+    required bool keepLocal,
+  }) {
+    store.resolveConflict(id: id, remoteKey: remoteKey, keepLocal: keepLocal);
+    _reload();
+    unawaited(sync());
+  }
+
+  void _reload() {
+    items = store.list();
+    conflicts = store.conflicts();
+    outfits = store.listOutfits();
+    _changed();
   }
 
   String _explain(Object e) {
@@ -237,8 +293,7 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(store.close());
       return;
     }
-    items = store.list();
-    _changed();
+    _reload();
   }
 
   Future<void> sync() async {
@@ -270,6 +325,12 @@ class LocalHome extends ChangeNotifier with WidgetsBindingObserver {
       lastSync = DateTime.now();
       _message = '已同步';
       online = true;
+      return true;
+    } on api.SyncNotice catch (e) {
+      // The hub replied and changes have been pulled. Retry at the usual
+      // cadence while waiting for a choice or a hub upgrade.
+      online = true;
+      _message = e.message;
       return true;
     } catch (e) {
       online = false;

@@ -17,6 +17,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 const _bindingKey = 'home_inventory_binding_v1';
 const _location = '主卧 / 衣柜 / 上层';
+const _moved = '玄关 / 挂架';
 
 void _check(bool ok, String name) {
   if (!ok) throw StateError(name);
@@ -71,6 +72,9 @@ Future<void> main() async {
         'offline',
         'retry',
         'replay',
+        'offline-edit',
+        'retry-edit',
+        'replay-edit',
         'clean',
         'health',
       }.contains(mode) ||
@@ -132,7 +136,10 @@ Future<void> main() async {
         );
       }
       step = 'open-store';
-      if (mode == 'replay') _loseAcknowledgement(root);
+      final edited = mode.endsWith('-edit');
+      final phase = edited ? mode.substring(0, mode.length - 5) : mode;
+      final revision = edited ? 2 : 1;
+      if (phase == 'replay') _loseAcknowledgement(root);
       final store = await ItemStore.open(root);
       final client = LocalHome(store, vault);
       home = client;
@@ -169,7 +176,28 @@ Future<void> main() async {
       } else {
         _check(client.paired && client.address == url, 'restore');
         await _waitFor(() => !client.busy);
-        if (mode != 'replay') _check(!client.online, 'expected offline');
+        if (phase != 'replay') _check(!client.online, 'expected offline');
+        if (mode == 'offline-edit') {
+          final original = client.items.single;
+          final updated = await client.edit(
+            id: original.id,
+            expectedKey: original.editKey,
+            name: '格纹羊毛围巾',
+            category: original.category,
+            subcategory: original.subcategory,
+            location: _moved,
+            tags: ['冬季', '通勤'],
+            purchasedOn: original.purchasedOn,
+            removePhoto: false,
+          );
+          _check(
+            updated.id == original.id &&
+                updated.createdAt == original.createdAt &&
+                updated.photoHash == original.photoHash,
+            'edited identity',
+          );
+          await _waitFor(() => !client.busy);
+        }
         if (mode == 'offline') {
           final picker = File(p.join(root.path, 'picker.png'));
           await stdin.pipe(picker.openWrite());
@@ -187,7 +215,9 @@ Future<void> main() async {
         }
         final item = client.items.single;
         _check(
-          item.location == _location && item.photoPath != null,
+          item.revision == revision &&
+              item.location == (edited ? _moved : _location) &&
+              item.photoPath != null,
           'metadata',
         );
         _check(
@@ -197,29 +227,29 @@ Future<void> main() async {
               item.photoHash,
           'photo',
         );
-        if (mode != 'replay') {
+        if (phase != 'replay') {
           _check(item.pending && store.pending().length == 1, 'offline queue');
         }
-        if (mode == 'retry') {
+        if (phase == 'retry') {
           step = 'automatic-retry';
           await _report('READY');
           // Python starts the hub. Do not trigger a manual client sync.
           await _waitFor(() => client.online && !client.busy);
         }
-        if (mode == 'retry' || mode == 'replay') {
+        if (phase == 'retry' || phase == 'replay') {
           _check(
             client.online &&
                 !client.items.single.pending &&
                 store.pending().isEmpty &&
-                store.cursor == 1,
+                store.cursor == revision,
             'acknowledgement',
           );
         }
-        if (mode == 'replay') {
+        if (phase == 'replay') {
           step = 'inventory-audit';
           final audit = await client.audit();
           _check(
-            audit.records == 1 && audit.photos == 1 && audit.seq == 1,
+            audit.records == 1 && audit.photos == 1 && audit.seq == revision,
             'audit totals',
           );
         }
@@ -232,7 +262,7 @@ Future<void> main() async {
     await _report('FAIL $step ${error.runtimeType}');
   } finally {
     // Cover an abrupt application exit with the SQLite WAL still open.
-    if (mode != 'offline' || result != 0) home?.dispose();
+    if (!mode.startsWith('offline') || result != 0) home?.dispose();
   }
   exit(result);
 }

@@ -198,6 +198,112 @@ void main() {
     expect(jsonEncode(events), isNot(contains(root.path)));
   });
 
+  test('新增返回标识，编辑保留身份和照片，过期表单不覆盖新内容，重开后可移除照片', () async {
+    await snapshot();
+    final selected = await photo();
+    final itemId = await invoke('add', {
+      ..._draft,
+      'ticket': selected['ticket'],
+    });
+    final original = home.items.single;
+    expect(itemId, original.id);
+    final args = {
+      ..._draft,
+      'id': itemId,
+      'expectedKey': original.editKey,
+      'location': '玄关',
+      'removePhoto': false,
+    };
+    await invoke('edit', args);
+    expect(events[events.length - 2]['type'], 'state');
+    final moved = home.items.single;
+    expect(moved.id, original.id);
+    expect(moved.createdAt, original.createdAt);
+    expect(moved.photoHash, original.photoHash);
+    expect(moved.location, '玄关');
+    expect(moved.revision, 2);
+    await invoke('edit', {...args, 'name': '过期的名称'}, '新修改');
+    expect(home.store.pending(), hasLength(2));
+    close();
+    await open();
+    final state = (await snapshot())['items'].single as Json;
+    expect(state['revision'], 2);
+    expect(state['editKey'], moved.editKey);
+    expect(state['pending'], true);
+    await invoke('edit', {
+      ...args,
+      'expectedKey': moved.editKey,
+      'removePhoto': true,
+    });
+    expect(home.items.single.photoHash, '');
+    await invoke('photo', {'hash': original.photoHash, 'full': true}, '未同步');
+    final replacement = await photo();
+    final replace = {
+      ...args,
+      'expectedKey': home.items.single.editKey,
+      'ticket': replacement['ticket'],
+    };
+    await invoke('edit', {...replace, 'purchased_on': '2025-02-29'}, '购买日期');
+    await invoke('edit', replace);
+    await invoke('edit', replace, '已过期');
+    expect(home.items.single.photoHash, original.photoHash);
+    expect(home.store.pending().map((entry) => entry.baseRev), [0, 1, 2, 3]);
+  });
+
+  test('冲突时展示两份快照和对应图片，确认最新主机版本后释放原本机待传', () async {
+    home.store.bind('test', 'epoch');
+    final itemId = await invoke('add', _draft) as String;
+    final original = home.items.single;
+    final op = home.store.pending().single.opId;
+    home.store.applyPage([
+      {'seq': 1, 'revision': 1, 'op_id': op, 'item': original.toJson()},
+    ], 1);
+    await invoke('edit', {
+      ..._draft,
+      'id': itemId,
+      'expectedKey': original.editKey,
+      'location': '书房',
+      'removePhoto': false,
+    });
+    final hash = sha256.convert(_png).toString();
+    await home.store.saveMedia(hash, _png);
+    home.store.applyPage([
+      {
+        'seq': 2,
+        'revision': 2,
+        'op_id': '746a40b8-2cd0-4ea8-91df-56d025a87531',
+        'item': {...original.toJson(), 'location': '门厅', 'photo_hash': hash},
+      },
+    ], 2);
+    close();
+    await open();
+    final item = (await snapshot())['items'].single as Json;
+    final remote = item['conflict'] as Json;
+    expect(item['location'], '书房');
+    expect(remote['location'], '门厅');
+    expect(remote['photo_hash'], hash);
+    expect(remote['editKey'], isNot(item['editKey']));
+    expect(
+      await invoke('photo', {'hash': hash, 'full': true}),
+      startsWith('data:image/png'),
+    );
+    final choice = {
+      'id': itemId,
+      'keepLocal': false,
+      'remoteKey': remote['editKey'],
+    };
+    await invoke('resolveConflict', {
+      ...choice,
+      'remoteKey': item['editKey'],
+    }, '重新核对');
+    await invoke('resolveConflict', choice);
+    expect(home.conflicts, isEmpty);
+    expect(home.items.single.location, '门厅');
+    expect(home.store.pending(), isEmpty);
+    expect(jsonEncode(events), isNot(contains(root.path)));
+    expect(jsonEncode(events), isNot(contains(op)));
+  });
+
   test('同一次选择只有最后一张有效，放弃或网页重启时清除临时选择', () async {
     final first = await photo();
     final second = await photo();

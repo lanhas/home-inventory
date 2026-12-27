@@ -54,6 +54,15 @@ Future<void> waitForLocalNetwork(Future<void> Function() checkHealth) async {
   }
 }
 
+/// A successful connection with local changes that need user attention.
+class SyncNotice extends SyncFailure {
+  const SyncNotice(super.message);
+}
+
+class _MissingMedia extends SyncFailure {
+  const _MissingMedia() : super('主机尚未收到物品照片', 409);
+}
+
 String _requiredText(Json obj, String field) {
   final v = obj[field];
   if (v is! String || v.isEmpty) throw const SyncFailure('主机信息不完整');
@@ -138,6 +147,7 @@ class _Channel {
         .openUrl(method, target.url.resolve(path))
         .timeout(const Duration(seconds: 8));
     request.followRedirects = false;
+    request.headers.set('X-Jiayou-Sync', '2');
     if (token != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
     }
@@ -164,12 +174,23 @@ class _Channel {
       value.add(chunk);
     }
     if (!ok) {
+      if (response.statusCode == 409) {
+        try {
+          final error = jsonDecode(utf8.decode(value.takeBytes()));
+          if (error is Json && error['error'] == 'media_missing') {
+            throw const _MissingMedia();
+          }
+        } on FormatException {
+          // Unknown conflicts are never an instruction to send a photo.
+        }
+      }
       final message = switch (response.statusCode) {
         401 =>
           token == null
               ? '已连到主机，但配对码已失效或已使用。请在主机为本设备生成新码，10 分钟内使用。'
               : '设备授权失效，请在主机核对授权',
         409 => '主机记录存在冲突，本机内容已保留',
+        426 => '请更新「家有」客户端后再同步',
         413 => '图片过大，请选择 20 MB 以内的照片',
         400 || 415 => '主机不支持此记录或图片格式',
         404 => '家庭主机缺少所需资源',
@@ -208,6 +229,7 @@ class HouseholdSync {
       if (!sameHome(status)) {
         throw const SyncFailure('尚未完成同一家庭的同步，请先核对主机并同步');
       }
+      if (store.hasConflicts) throw const SyncFailure('请先在物品详情中核对两个版本');
       final head = status['latest_seq'];
       if (head is! int ||
           head < 0 ||
@@ -216,6 +238,7 @@ class HouseholdSync {
         throw const SyncFailure('本机与主机的同步进度不同，请先点「立即同步」再核对');
       }
       final local = {for (final item in store.list()) item.id: item};
+      final latest = <String, ({int revision, Json item})>{};
       final media = <String>{};
       final count = local.length;
       var after = 0;
@@ -228,34 +251,20 @@ class HouseholdSync {
         final changes = (page['changes'] as List).cast<Json>();
         for (final change in changes) {
           final seq = change['seq'];
-          if (seq is! int ||
-              seq <= after ||
-              seq > head ||
-              change['revision'] != 1) {
+          if (seq is! int || seq <= after || seq > head) {
             throw const SyncFailure('核对时主机记录有变化，请同步后重试');
           }
           final remote = change['item'] as Json;
-          final item = local.remove(remote['id']);
-          if (item == null ||
-              item.toJson().entries.any(
-                (e) =>
-                    !remote.containsKey(e.key) ||
-                    jsonEncode(remote[e.key]) != jsonEncode(e.value),
-              )) {
-            throw const SyncFailure('本机和主机物品明细不一致，请保留本机数据并检查');
+          final id = _requiredText(remote, 'id');
+          final revision = change['revision'];
+          final previous = latest[id];
+          if (revision is! int ||
+              revision != (previous?.revision ?? 0) + 1 ||
+              (previous != null &&
+                  previous.item['created_at'] != remote['created_at'])) {
+            throw const SyncFailure('物品的变更记录不连续，请检查家庭主机');
           }
-          final hash = item.photoHash;
-          if (hash.isNotEmpty && media.add(hash)) {
-            final file = File(store.mediaPath(hash));
-            if (!await file.exists() ||
-                (await sha256.bind(file.openRead()).first).toString() != hash) {
-              throw const SyncFailure('本机图片缺失或损坏，请保留主机原图');
-            }
-            final bytes = await channel.call('GET', '/v1/media/$hash');
-            if (sha256.convert(bytes).toString() != hash) {
-              throw const SyncFailure('家庭主机的图片与记录不一致，请检查主机备份');
-            }
-          }
+          latest[id] = (revision: revision, item: remote);
           after = seq;
         }
         if (page['next_seq'] != after ||
@@ -264,10 +273,37 @@ class HouseholdSync {
         }
         if (page['has_more'] != true) break;
       }
+      // Compare only the current snapshot. Historical versions and removed
+      // photos are not extra household items or current covers.
+      for (final entry in latest.entries) {
+        final item = local.remove(entry.key);
+        final remote = entry.value.item;
+        if (item == null ||
+            item.revision != entry.value.revision ||
+            item.toJson().entries.any(
+              (e) =>
+                  !remote.containsKey(e.key) ||
+                  jsonEncode(remote[e.key]) != jsonEncode(e.value),
+            )) {
+          throw const SyncFailure('本机和主机物品明细不一致，请保留本机数据并检查');
+        }
+        final hash = item.photoHash;
+        if (hash.isEmpty || !media.add(hash)) continue;
+        final file = File(store.mediaPath(hash));
+        if (!await file.exists() ||
+            (await sha256.bind(file.openRead()).first).toString() != hash) {
+          throw const SyncFailure('本机图片缺失或损坏，请保留主机原图');
+        }
+        final bytes = await channel.call('GET', '/v1/media/$hash');
+        if (sha256.convert(bytes).toString() != hash) {
+          throw const SyncFailure('家庭主机的图片与记录不一致，请检查主机备份');
+        }
+      }
       final end = await channel.json('/v1/sync/status');
       if (!sameHome(end) ||
           end['latest_seq'] != head ||
           store.cursor != head ||
+          store.hasConflicts ||
           store.pending().isNotEmpty) {
         throw const SyncFailure('核对期间有新改动，请同步后重新核对');
       }
@@ -372,11 +408,26 @@ class HouseholdSync {
       }
       store.bind(family, epoch);
       Object? blocked;
-      // Snapshot the queue. An add during the run schedules a second pass.
+      final skip = <String>{};
+      // Never send a later edit from a rejected chain. Its base_rev could
+      // match the winning device by coincidence, overwriting its changes.
       for (final entry in store.pending()) {
+        final item = entry.item;
+        if (skip.contains(item.id)) continue;
+        if (entry.baseRev > 0 && status['supports_edits'] != true) {
+          skip.add(item.id);
+          blocked ??= const SyncNotice('修改已存在本机，请升级家庭主机');
+          continue;
+        }
         try {
-          final item = entry.item;
-          if (item.photoHash.isNotEmpty) {
+          Future<Json> post() => channel.json('/v1/sync/operations', {
+            'family_id': family,
+            'epoch': epoch,
+            'op_id': entry.opId,
+            'base_rev': entry.baseRev,
+            'item': item.toJson(),
+          });
+          Future<void> putPhoto() async {
             final bytes = await File(
               store.mediaPath(item.photoHash),
             ).readAsBytes();
@@ -390,23 +441,33 @@ class HouseholdSync {
               mime: imageContentType(bytes),
             );
           }
-          final receipt = await channel.json('/v1/sync/operations', {
-            'family_id': family,
-            'epoch': epoch,
-            'op_id': entry.opId,
-            'base_rev': 0,
-            'item': item.toJson(),
-          });
+
+          // New items use the v1 photo-first protocol. A move or rename
+          // normally reuses a photo the hub already has.
+          late final Json receipt;
+          if (entry.baseRev == 0 || item.photoHash.isEmpty) {
+            if (item.photoHash.isNotEmpty) await putPhoto();
+            receipt = await post();
+          } else {
+            try {
+              receipt = await post();
+            } on _MissingMedia {
+              await putPhoto();
+              receipt = await post();
+            }
+          }
           if (receipt['op_id'] != entry.opId ||
-              receipt['revision'] != 1 ||
+              receipt['revision'] != entry.baseRev + 1 ||
               receipt['seq'] is! int) {
             throw const SyncFailure('主机没有确认此记录，稍后重试');
           }
           store.acknowledge(entry.opId);
         } on SyncFailure catch (e) {
           if (e.httpStatus == 401) rethrow;
+          skip.add(item.id);
           blocked ??= e;
         } on FileSystemException {
+          skip.add(item.id);
           blocked ??= const SyncFailure('本机照片读取失败，记录仍在本机');
         }
       }
@@ -442,6 +503,7 @@ class HouseholdSync {
         store.applyPage(changes, next);
         if (page['has_more'] != true) break;
       }
+      if (store.hasConflicts) throw const SyncNotice('有物品需核对，请打开详情');
       if (blocked != null) throw blocked;
     } finally {
       channel.close();

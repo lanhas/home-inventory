@@ -1,7 +1,7 @@
 part of 'store.dart';
 
-/// Only the fields in [toJson] cross the network. The file path and the
-/// pending flag are derived from the current device's store.
+/// Only the fields in [toJson] form the wire payload. Revision is conveyed
+/// separately by the operation and its receipt.
 class Item {
   const Item({
     required this.id,
@@ -15,6 +15,7 @@ class Item {
     this.createdAt = '',
     this.photoPath,
     this.pending = false,
+    this.revision = 1,
   });
 
   final String id;
@@ -28,6 +29,12 @@ class Item {
   final String createdAt;
   final String? photoPath;
   final bool pending;
+  final int revision;
+
+  // An acknowledgement alone must not invalidate an open editor. Two
+  // competing updates may have the same revision but different contents.
+  String get editKey =>
+      sha256.convert(utf8.encode(jsonEncode([revision, toJson()]))).toString();
 
   // Stable key order keeps the body of an operation identical across retries.
   Map<String, dynamic> toJson() => {
@@ -46,6 +53,7 @@ class Item {
     Map<String, dynamic> data,
     String Function(String) mediaPath, {
     required bool pending,
+    required int revision,
   }) {
     String field(String key) {
       final value = data[key];
@@ -70,6 +78,7 @@ class Item {
       createdAt: field('created_at'),
       photoPath: hash.isEmpty ? null : mediaPath(hash),
       pending: pending,
+      revision: revision,
     );
   }
 
