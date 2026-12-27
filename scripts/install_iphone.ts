@@ -488,10 +488,14 @@ export function installIPhone(
     )
       throw Error("未收到匹配的安装回执，请在 iPhone 上核对「家有」。");
     console.log("PASS iPhone 安装完成。请打开「家有」核对记录和照片。");
+    if (!saved)
+      console.log(
+        "若首次打开提示未受信任，请在 iPhone「设置 → 通用 → VPN 与设备管理」核对「家有」并信任自己的开发者身份。",
+      );
     const expiration = profileExpiry(app, work, run);
     if (expiration)
       console.log(
-        `本次描述文件到期时间为 ${expiration}，请核对有效期，临近到期时在 Mac 双击「安装或更新家有.command」。`,
+        `本次描述文件到期时间为 ${new Date(expiration).toLocaleString("zh-CN", { timeZoneName: "short", hour12: false })}。请核对有效期，临近到期时在 Mac 双击「安装或更新家有.command」。`,
       );
     else console.log("未读到描述文件到期时间，请在签名到期前重新覆盖安装。");
   } finally {

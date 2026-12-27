@@ -287,7 +287,15 @@ test("first install and reinstall use the same Runner identity, Release build an
     JSON.stringify(calls),
     /uninstall|erase|find-identity|find-certificate|license|login/,
   );
-  assert.ok(output.some((message) => message.includes(mock.expiry)));
+  const localTime = new Date(mock.expiry).toLocaleString("zh-CN", {
+    timeZoneName: "short",
+    hour12: false,
+  });
+  assert.ok(output.some((message) => message.includes(localTime)));
+  assert.equal(
+    output.filter((message) => message.includes("VPN 与设备管理")).length,
+    1,
+  );
   assert.doesNotMatch(output.join("\n"), /MOCK-DEVICE/);
   for (const call of calls.filter((call) => call[0] === "security")) {
     assert.deepEqual(call.slice(1, 4), ["cms", "-D", "-i"]);
