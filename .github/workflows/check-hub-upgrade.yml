@@ -1,0 +1,35 @@
+name: Windows household hub upgrade
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    if: github.repository == 'lanhas/home-inventory' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Require an ephemeral GitHub-hosted Windows runner
+        if: runner.environment != 'github-hosted'
+        shell: pwsh
+        run: throw 'This test must never run on a self-hosted runner.'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            dist
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: v0.4.0
+          path: baseline
+          persist-credentials: false
+          sparse-checkout: dist
+      - name: Upgrade the loopback LocalService from v0.4.0 to 0.5.0
+        shell: pwsh
+        env:
+          JIAYOU_RUNNER: ${{ runner.environment }}
+        run: .\scripts\test-hub-upgrade-ci.ps1
