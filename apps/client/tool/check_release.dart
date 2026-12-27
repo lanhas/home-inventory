@@ -1,5 +1,6 @@
 // Exercise the shipped updater against a directory of actual Release assets.
-// No account access, app launch, inventory or operating-system installation.
+// --public uses the production unauthenticated GitHub source. No app launch,
+// inventory, credential access or operating-system installation.
 import 'dart:convert';
 import 'dart:io';
 
@@ -40,7 +41,28 @@ class _Files implements ReleaseSource {
 }
 
 Future<void> main(List<String> args) async {
-  final source = _Files(Directory(args.first).absolute, 'v$appVersion');
+  final live = args.length == 1 && args.first == '--public';
+  final ReleaseSource source = live
+      ? GitHubReleases()
+      : _Files(Directory(args.first).absolute, 'v$appVersion');
+  try {
+    await verify(source, live: live);
+  } finally {
+    source.close();
+  }
+}
+
+Future<void> verify(ReleaseSource source, {required bool live}) async {
+  final info = await source.latest();
+  if (info.tag != 'v$appVersion') {
+    throw StateError('Expected v$appVersion, received ${info.tag}');
+  }
+  if (live) {
+    stdout.writeln(
+      'PASS anonymous latest ${info.tag} (${info.assets.length} assets)',
+    );
+  }
+
   for (final target in [UpdateTarget.mac, UpdateTarget.windows]) {
     if (await ReleaseChecker(source, target).check() != null) {
       throw StateError('Reoffered the current version');
@@ -72,7 +94,21 @@ Future<void> main(List<String> args) async {
       await temp.delete(recursive: true);
     }
   }
-  final body = jsonDecode(utf8.decode(await source.small(1)));
+  final body = jsonDecode(
+    utf8.decode(await source.small(info.assets['jiayou-update.json']!)),
+  );
+  if (live) {
+    final personal = await ReleaseChecker(
+      source,
+      UpdateTarget.iosPersonal,
+      currentVersion: '0.0.0',
+      currentBuild: 0,
+    ).check();
+    if (personal?.version != appVersion || personal?.build != appBuild) {
+      throw StateError('Personal iPhone update check failed');
+    }
+    stdout.writeln('PASS iPhone personal channel checked the signed version');
+  }
   if (body['ios_url'] != null) {
     final result = await ReleaseChecker(
       source,

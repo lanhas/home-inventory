@@ -10,6 +10,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,20 +62,6 @@ export function verifiedSource(proof: Proof, key: string): Published {
   return { ...version, commit: info.source_commit };
 }
 
-function run(exe: string, args: string[], timeout = 30_000) {
-  return execFileSync(exe, args, {
-    cwd: root,
-    encoding: "utf8",
-    stdio: "pipe",
-    timeout,
-    env: {
-      ...process.env,
-      GIT_NO_REPLACE_OBJECTS: "1",
-      GIT_TERMINAL_PROMPT: "0",
-    },
-  }).trim();
-}
-
 export function newerTag(tag: string, current: Config) {
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw Error("无法识别最新正式版标签。");
   const version = readConfig("version: " + tag.slice(1) + "+1", current.key);
@@ -84,40 +71,131 @@ export function newerTag(tag: string, current: Config) {
   return index >= 0 && after[index] > before[index];
 }
 
+class Unavailable extends Error {}
+
+const cdn = new Set([
+  "release-assets.githubusercontent.com",
+  "objects.githubusercontent.com",
+]);
+
+// Never trust URLs in the release JSON. Only an asset request may redirect,
+// once, to a known GitHub CDN. Keep temporary links off argv and out of logs.
+function download(dir: string, assetId?: number) {
+  const route = assetId == null ? "latest" : "assets/" + assetId;
+  let url = "https://api.github.com/repos/" + repo + "/releases/" + route;
+  const limit = assetId == null ? 2 * 1024 * 1024 : 256 * 1024;
+  const output = join(dir, "response");
+  for (let i = 0; ; i++) {
+    let status: string, location: string;
+    try {
+      [status, location] = execFileSync(
+        "curl",
+        [
+          "-q",
+          "--proto",
+          "=https",
+          "--proto-redir",
+          "=https",
+          "--globoff",
+          "--fail",
+          "--silent",
+          "--max-time",
+          "15",
+          "--max-filesize",
+          String(limit),
+          "--header",
+          assetId == null
+            ? "Accept: application/vnd.github+json"
+            : "Accept: application/octet-stream",
+          "--output",
+          output,
+          "--write-out",
+          "%{http_code}\n%{redirect_url}",
+          "--config",
+          "-",
+        ],
+        {
+          cwd: root,
+          env: { PATH: process.env.PATH, HOME: dir },
+          encoding: "utf8",
+          input: "url = " + JSON.stringify(url) + "\n",
+          timeout: 18_000,
+          stdio: "pipe",
+        },
+      ).split("\n");
+    } catch {
+      throw new Unavailable("无法下载 GitHub 正式版信息，请检查网络后重试。");
+    }
+    if (status === "200") {
+      if (statSync(output).size > limit) throw Error("正式版信息过大。");
+      return readFileSync(output);
+    }
+    if (
+      i === 0 &&
+      status === "302" &&
+      assetId != null &&
+      URL.canParse(location)
+    ) {
+      const target = new URL(location);
+      if (
+        target.protocol === "https:" &&
+        !target.port &&
+        !target.username &&
+        !target.password &&
+        !target.hash &&
+        cdn.has(target.hostname)
+      ) {
+        url = target.href;
+        continue;
+      }
+    }
+    throw Error("GitHub 正式版下载地址无效。");
+  }
+}
+
 function lookup(current: Config, dir: string): Proof | undefined {
-  let tag: string;
+  let body: Buffer;
   try {
-    tag = run(
-      "gh",
-      ["release", "view", "-R", repo, "--json", "tagName", "--jq", ".tagName"],
-      15_000,
-    );
-  } catch {
+    body = download(dir);
+  } catch (error) {
+    if (!(error instanceof Unavailable)) throw error;
     console.warn(
-      "无法访问私有仓库，未检查到最新版本。可继续用此 Mac 已有的版本续签。",
+      "无法访问 GitHub，未检查到最新版本。可继续用此 Mac 已有的版本续签。",
     );
     return;
   }
+  const info = JSON.parse(body.toString("utf8"));
+  const tag = info?.tag_name;
+  if (
+    typeof tag !== "string" ||
+    info.draft !== false ||
+    info.prerelease !== false
+  )
+    throw Error("无法识别 GitHub 最新正式版。");
   if (!newerTag(tag, current)) {
-    console.log("私有仓库最新正式版 " + tag + "，无需升级。");
+    console.log("GitHub 最新正式版 " + tag + "，无需升级。");
     return;
   }
-  run("gh", [
-    "release",
-    "download",
-    tag,
-    "-R",
-    repo,
-    "--dir",
-    dir,
-    "-p",
-    file,
-    "-p",
-    file + ".sig",
-  ]);
+  const asset = (name: string) => {
+    const matches = Array.isArray(info.assets)
+      ? info.assets.filter(
+          (item: { name: string; state: string }) =>
+            item?.name === name && item.state === "uploaded",
+        )
+      : [];
+    if (
+      matches.length !== 1 ||
+      !Number.isSafeInteger(matches[0].id) ||
+      matches[0].id < 1
+    )
+      throw Error("GitHub 正式版缺少有效的签名清单附件。");
+    return matches[0].id as number;
+  };
+  const manifest = asset(file);
+  const signature = asset(file + ".sig");
   const proof = {
-    body: readFileSync(join(dir, file)).toString("base64"),
-    signature: readFileSync(join(dir, file + ".sig"), "ascii").trim(),
+    body: download(dir, manifest).toString("base64"),
+    signature: download(dir, signature).toString("ascii").trim(),
   };
   const next = verifiedSource(proof, current.key);
   if ("v" + next.version !== tag) throw Error("正式版标签和签名清单不一致。");
@@ -131,36 +209,79 @@ function lookup(current: Config, dir: string): Proof | undefined {
 function sourceFor(release: Published, dir: string) {
   const { commit } = release;
   const tag = "refs/tags/v" + release.version;
-  try {
-    run("git", ["cat-file", "-e", commit + "^{commit}"]);
-  } catch {
-    run(
-      "git",
-      [
-        "-c",
-        "credential.helper=",
-        "-c",
-        "credential.helper=!gh auth git-credential",
-        "fetch",
-        "--no-tags",
-        "--no-write-fetch-head",
-        "https://github.com/" + repo + ".git",
-        tag + ":refs/jiayou/releases/" + commit,
-      ],
-      120_000,
-    );
-    if (
-      run("git", [
-        "rev-parse",
-        "refs/jiayou/releases/" + commit + "^{commit}",
-      ]) !== commit
-    )
-      throw Error("下载的源码与正式版签名不一致。");
+  // Existing installations may have the commit in this checkout. Cache new
+  // downloads separately so checkout-specific URL rewrites, credentials and
+  // headers never participate in a public fetch.
+  const local = join(root, ".local");
+  const cache = join(local, "iphone-releases.git");
+  const run = (exe: string, args: string[], timeout = 30_000) =>
+    execFileSync(exe, args, {
+      cwd: root,
+      encoding: "utf8",
+      stdio: "pipe",
+      timeout,
+      env: {
+        PATH: process.env.PATH,
+        DEVELOPER_DIR: process.env.DEVELOPER_DIR,
+        HOME: dir,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_NO_REPLACE_OBJECTS: "1",
+        GIT_NO_LAZY_FETCH: "1",
+        GIT_ALLOW_PROTOCOL: "https",
+      },
+    }).trim();
+  let repoArgs: string[] = [];
+  const hasCommit = () => {
+    try {
+      run("git", [...repoArgs, "cat-file", "-e", commit + "^{commit}"]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!hasCommit()) {
+    repoArgs = ["--git-dir=" + cache];
+    if (!existsSync(cache)) {
+      mkdirSync(local, { recursive: true, mode: 0o700 });
+      run("git", ["init", "--bare", cache]);
+    }
+    if (!hasCommit()) {
+      const ref = "refs/jiayou/releases/" + commit;
+      try {
+        run(
+          "git",
+          [
+            ...repoArgs,
+            "-c",
+            "credential.helper=",
+            "-c",
+            "http.extraHeader=",
+            "-c",
+            "http.followRedirects=false",
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            "--depth=1",
+            "https://github.com/" + repo + ".git",
+            tag + ":" + ref,
+          ],
+          120_000,
+        );
+      } catch {
+        throw Error("无法下载公开正式版源码，请检查 GitHub 连接后重试。");
+      }
+      if (run("git", [...repoArgs, "rev-parse", ref + "^{commit}"]) !== commit)
+        throw Error("下载的源码与正式版签名不一致。");
+    }
   }
   const archive = join(dir, "source.tar");
   const checkout = join(dir, "source");
   mkdirSync(checkout);
   run("git", [
+    ...repoArgs,
     "archive",
     "--format=tar",
     "--output=" + archive,
