@@ -293,14 +293,17 @@ export function Browse({
               onChange={(e) =>
                 patch({
                   pending:
-                    e.currentTarget.value === "undefined"
-                      ? undefined
-                      : e.currentTarget.value === "true",
+                    e.currentTarget.value === "conflict"
+                      ? "conflict"
+                      : e.currentTarget.value === "undefined"
+                        ? undefined
+                        : e.currentTarget.value === "true",
                 })
               }
             >
               <option value="undefined">全部状态</option>
               <option value="true">待同步</option>
+              <option value="conflict">需核对</option>
               <option value="false">已同步</option>
             </select>
           </label>

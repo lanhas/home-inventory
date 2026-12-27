@@ -9,6 +9,7 @@ export interface MountOptions {
   empty?: boolean;
   paired?: boolean;
   personalInstall?: boolean;
+  failFirstEdit?: boolean;
   authorized?: boolean;
   offer?: "available" | "current" | "testflight" | "appstore" | "failed";
 }
@@ -21,6 +22,11 @@ type Request = {
 declare global {
   interface Window {
     __testJiayouCalls: Method[];
+    __testRemoteUpdate: (
+      id: string,
+      change: Partial<Item>,
+      conflict?: boolean,
+    ) => void;
   }
 }
 
@@ -46,6 +52,8 @@ function initialState(options: MountOptions): Snapshot {
       created_at: purchased_on + "T09:00:00.000Z",
       photo_hash: color.repeat(64),
       pending: !paired,
+      revision: 1,
+      editKey: id + "-1",
     };
   }
   const items = options.empty
@@ -141,10 +149,34 @@ export async function mount(page: Page, options: MountOptions = {}) {
 
       function publish() {
         const pending = state.items.filter((item) => item.pending).length;
-        state.status = state.paired ? "已同步" : "尚未配对";
+        state.status = state.items.some((item) => item.conflict)
+          ? "有物品需核对"
+          : state.paired
+            ? "已同步"
+            : "尚未配对";
         if (pending > 0) state.status += " · " + pending + " 待同步";
         send({ type: "state", state });
       }
+
+      window.__testRemoteUpdate = (id, change, conflict) => {
+        const item = state.items.find((item) => item.id === id)!;
+        const source = item.conflict ?? item;
+        const remote = {
+          ...source,
+          ...change,
+          revision: source.revision! + 1,
+          editKey: "remote-" + ++sequence,
+          pending: false,
+        };
+        if (conflict) {
+          item.conflict = remote;
+          item.pending = false;
+        } else {
+          Object.assign(item, remote);
+          delete item.conflict;
+        }
+        publish();
+      };
 
       function synchronize() {
         if (!state.paired) throw new Error("请先配对家庭主机");
@@ -200,7 +232,9 @@ export async function mount(page: Page, options: MountOptions = {}) {
             if (
               !state.items.some(
                 (item) =>
-                  item.photo_hash === request.args.hash && item.photo_hash,
+                  (item.photo_hash === request.args.hash && item.photo_hash) ||
+                  (item.conflict?.photo_hash === request.args.hash &&
+                    item.conflict.photo_hash),
               )
             ) {
               throw new Error("这张图片尚未同步。");
@@ -211,14 +245,59 @@ export async function mount(page: Page, options: MountOptions = {}) {
             if (ticket !== null && ticket !== choice)
               throw new Error("照片选择已过期，请重新选择。");
             if (!draft.name.trim()) throw new Error("请填写名称");
+            const id = "item-" + ++sequence;
             state.items.unshift({
               ...draft,
-              id: "item-" + ++sequence,
+              id,
+              editKey: id + "-1",
+              revision: 1,
               photo_hash: ticket ? "e".repeat(64) : "",
               pending: !state.online,
               created_at: new Date().toISOString(),
             });
             choice = null;
+            publish();
+            return id;
+          }
+          case "edit": {
+            const { id, expectedKey, ticket, removePhoto, ...draft } =
+              request.args;
+            const item = state.items.find((item) => item.id === id);
+            if (!item || item.conflict || item.editKey !== expectedKey)
+              throw new Error("物品已更新，请重新核对。");
+            if (ticket !== null && (ticket !== choice || removePhoto))
+              throw new Error("照片选择已过期，请重新选择。");
+            if (options.failFirstEdit) {
+              options.failFirstEdit = false;
+              throw new Error("本机暂时无法保存，请重试。");
+            }
+            Object.assign(item, draft, {
+              revision: item.revision! + 1,
+              editKey: "local-" + ++sequence,
+              photo_hash: ticket
+                ? "e".repeat(64)
+                : removePhoto
+                  ? ""
+                  : item.photo_hash,
+              pending: !state.online,
+            });
+            choice = null;
+            publish();
+            return null;
+          }
+          case "resolveConflict": {
+            const { id, remoteKey, keepLocal } = request.args;
+            const item = state.items.find((item) => item.id === id);
+            if (!item?.conflict || item.conflict.editKey !== remoteKey)
+              throw new Error("主机版已更新，请重新核对。");
+            if (keepLocal) {
+              item.revision = item.conflict.revision! + 1;
+              item.editKey = "local-" + ++sequence;
+              item.pending = true;
+            } else {
+              Object.assign(item, item.conflict);
+            }
+            delete item.conflict;
             publish();
             return null;
           }

@@ -280,6 +280,32 @@ describe("本机问答", () => {
     expect(lookup(stock, query)).toEqual(expected);
   });
 
+  it("冲突只计一件，按状态查找和追问位置时展示两端记录", () => {
+    const disputed: Item = {
+      ...scarf,
+      pending: false,
+      conflict: { ...scarf, pending: false, location: "玄关 / 挂架" },
+    };
+    const inventory = [disputed, hat, { ...milk, pending: true }];
+    expect(filterItems(inventory, { pending: "conflict" })).toEqual([disputed]);
+    expect(lookup(inventory, "需核对")).toEqual([disputed]);
+    expect(lookup(inventory, "哪些还没同步？")).toEqual([
+      disputed,
+      inventory[2],
+    ]);
+    expect(lookup(inventory, "待同步")).toEqual([inventory[2]]);
+    expect(lookup(inventory, "已同步")).toEqual([hat]);
+    const result = answer(inventory, "我的围巾放哪了？");
+    expect(result.items).toEqual([disputed]);
+    expect(result.text).toContain("需核对");
+    expect(result.text).toContain(scarf.location);
+    expect(result.text).toContain("玄关 / 挂架");
+    const accepted = { ...disputed.conflict! };
+    const after = answer([accepted, hat], "它在哪？", result.items);
+    expect(after.text).toContain("玄关 / 挂架");
+    expect(after.text).not.toContain("需核对");
+  });
+
   it("使用本地日历计算相对购买日期，跨年仍可追溯", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 0, 1, 0, 30));

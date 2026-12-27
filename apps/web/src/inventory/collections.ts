@@ -9,7 +9,7 @@ export interface InventoryFilter {
   tags?: string[];
   purchasedFrom?: string;
   purchasedTo?: string;
-  pending?: boolean;
+  pending?: boolean | "conflict";
   query?: string;
 }
 
@@ -22,8 +22,8 @@ export function filterItems(items: Item[], filter: InventoryFilter): Item[] {
       return false;
     if (filter.location !== undefined && filter.location !== item.location)
       return false;
-    if (filter.pending !== undefined && filter.pending !== item.pending)
-      return false;
+    const state = item.conflict ? "conflict" : item.pending;
+    if (filter.pending !== undefined && filter.pending !== state) return false;
     if (filter.tags?.some((tag) => !item.tags.includes(tag))) return false;
     const date = item.purchased_on;
     if (filter.purchasedFrom && (!date || date < filter.purchasedFrom))

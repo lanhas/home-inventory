@@ -23,14 +23,14 @@ import { bridge, CategoryIcon, Dialog, Home } from "./common";
 import { catalog, type Item, type Outfit } from "./inventory";
 import Ask from "./Ask";
 import { Browse, Directory, titleOf, type Route } from "./Browse";
-import { AddItem, Detail, type InitialValues } from "./Items";
+import { ItemEditor, Detail, type InitialValues } from "./Items";
 import { OutfitEditor, Outfits } from "./Outfits";
 import { Updates } from "./Updates";
 import { Connection } from "./Connection";
 
 type Overlay =
   | { name: "updates" | "connection" | "more" }
-  | { name: "item"; id: string; fromHost?: boolean }
+  | { name: "item"; id: string; fromHost?: boolean; startEditing?: boolean }
   | { name: "add"; values: InitialValues }
   | { name: "compose"; start?: Item; original?: Outfit };
 
@@ -60,7 +60,9 @@ function App() {
   const [route, setRoute] = useState<Route>({ page: "ask" });
   const [sub, setSub] = useState("");
   const [modal, setModal] = useState<Overlay | null>(null);
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState<{ text: string; editId?: string } | null>(
+    null,
+  );
   const body = useRef<HTMLElement>(null);
   const screen = useRef<HTMLDivElement>(null);
   const boot = () => {
@@ -84,9 +86,13 @@ function App() {
   }, [mounted]);
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 2600);
+    if (modal) {
+      setToast(null);
+      return;
+    }
+    const timer = setTimeout(() => setToast(null), toast.editId ? 8000 : 2600);
     return () => clearTimeout(timer);
-  }, [toast]);
+  }, [toast, modal]);
   useEffect(() => {
     if (screen.current) screen.current.inert = !!modal;
   }, [modal]);
@@ -130,9 +136,9 @@ function App() {
   const wardrobe = () => go({ page: "items", category: "衣橱" });
   const host = () => setModal({ name: "connection" });
   const updates = () => setModal({ name: "updates" });
-  const saved = (name: string) => {
+  const saved = (id: string, name: string) => {
     close();
-    setToast("已保存「" + name + "」到本机");
+    setToast({ text: "已保存「" + name + "」到本机", editId: id });
     if (route.page !== "items") go({ page: "ask" });
     else setRoute({ ...route });
   };
@@ -331,11 +337,12 @@ function App() {
         />
       )}
       {modal?.name === "add" && (
-        <AddItem initial={modal.values} close={close} done={saved} />
+        <ItemEditor initial={modal.values} close={close} done={saved} />
       )}
       {modal?.name === "item" && current && (
         <Detail
           item={current}
+          startEditing={modal.startEditing}
           close={modal.fromHost ? host : close}
           compose={(original) =>
             setModal({ name: "compose", start: current, original })
@@ -349,14 +356,31 @@ function App() {
           close={close}
           done={() => {
             go({ page: "outfits" });
-            setToast("搭配已保存到本机");
+            setToast({ text: "搭配已保存到本机" });
           }}
         />
       )}
-      {toast && (
-        <div className="toast" role="status">
+      {toast && !modal && (
+        <div
+          className={toast.editId ? "toast with-action" : "toast"}
+          role="status"
+        >
           <PackageOpen size={17} />
-          {toast}
+          <span>{toast.text}</span>
+          {toast.editId && (
+            <button
+              className="secondary"
+              onClick={() =>
+                setModal({
+                  name: "item",
+                  id: toast.editId!,
+                  startEditing: true,
+                })
+              }
+            >
+              继续编辑
+            </button>
+          )}
         </div>
       )}
     </Home.Provider>

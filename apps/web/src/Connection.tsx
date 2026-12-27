@@ -48,7 +48,18 @@ export function Connection({
   );
   const [report, setReport] = useState<Audit | null>(null);
   const [error, setError] = useState("");
-  const pending = home.items.filter((item) => item.pending);
+  const pending = home.items.filter((item) => item.pending && !item.conflict);
+  const conflicts = home.items.filter((item) => item.conflict);
+  const record = (item: Item) => (
+    <button key={item.id} onClick={() => open(item)} disabled={!!working}>
+      <Photo item={item} />
+      <span>
+        <b>{item.name}</b>
+        <small>{item.location || item.category}</small>
+      </span>
+      <ChevronRight size={16} />
+    </button>
+  );
   const busy = !!working || home.busy;
   const entering = !home.paired || change;
   const connect = async (method: "pair" | "sync" | "audit") => {
@@ -189,23 +200,19 @@ export function Connection({
           </>
         )}
         <ErrorNotice text={error} />
+        {conflicts.length > 0 && (
+          <section className="pending-list">
+            <h3>需核对 · {conflicts.length} 条</h3>
+            <p className="subtle">
+              本机和主机都做了修改，点开物品可选择保留的版本。
+            </p>
+            {conflicts.map(record)}
+          </section>
+        )}
         <section className="pending-list">
           <h3>本机待同步 · {pending.length} 条</h3>
           {!pending.length && <p className="subtle">目前没有待上传的物品。</p>}
-          {pending.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => open(item)}
-              disabled={!!working}
-            >
-              <Photo item={item} />
-              <span>
-                <b>{item.name}</b>
-                <small>{item.location || item.category}</small>
-              </span>
-              <ChevronRight size={16} />
-            </button>
-          ))}
+          {pending.map(record)}
         </section>
       </div>
     </Dialog>

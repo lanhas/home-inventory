@@ -39,7 +39,20 @@ export interface Routes {
   ];
   discardPhoto: [{ ticket: string }, null];
   photo: [{ hash: string; full: boolean }, string];
-  add: [Draft & { ticket: string | null }, null];
+  add: [Draft & { ticket: string | null }, string];
+  edit: [
+    Draft & {
+      id: string;
+      expectedKey: string;
+      ticket: string | null;
+      removePhoto: boolean;
+    },
+    null,
+  ];
+  resolveConflict: [
+    { id: string; remoteKey: string; keepLocal: boolean },
+    null,
+  ];
   saveOutfit: [{ id: string | null; name: string; itemIds: string[] }, null];
   deleteOutfit: [{ id: string }, null];
   sync: [null, null];

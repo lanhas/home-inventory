@@ -1,5 +1,5 @@
 import type { Item } from "./model";
-import { todayLocal } from "./model";
+import { syncStatus, todayLocal } from "./model";
 
 export interface Answer {
   text: string;
@@ -176,8 +176,13 @@ function search(items: Item[], question: string): Item[] {
         return " ";
       },
     )
-    .replace(/未同步|待同步|还没同步|已同步/gu, (status) => {
-      filters.push((item) => item.pending === (status !== "已同步"));
+    .replace(/未同步|待同步|还没同步|已同步|需核对|有冲突/gu, (status) => {
+      if (status === "未同步" || status === "还没同步") {
+        filters.push((item) => syncStatus(item) !== "已同步");
+      } else {
+        const expected = status === "有冲突" ? "需核对" : status;
+        filters.push((item) => syncStatus(item) === expected);
+      }
       return " ";
     })
     .replace(/有照片|有图片|没照片|没有照片|没有图片|无照片/gu, (status) => {
@@ -225,6 +230,19 @@ function describe(question: string, rows: Item[]): string {
   const where = /位置|在哪|放哪|哪里|哪儿|什么地方/u.test(question);
   const entered = question.includes("入库时间");
   const detail = (item: Item) => {
+    const remote = item.conflict;
+    if (remote && !entered) {
+      const field = bought ? "购买日期" : tag ? "标签" : "位置";
+      const value = (i: Item) =>
+        bought
+          ? i.purchased_on || "未填写"
+          : tag
+            ? i.tags.join("、") || "无标签"
+            : i.location || "未设位置";
+      if (value(item) !== value(remote)) {
+        return `${item.name}的${field}需核对。本机记录为「${value(item)}」，主机记录为「${value(remote)}」`;
+      }
+    }
     if (bought)
       return item.purchased_on
         ? `${item.name}的购买日期是 ${item.purchased_on}`
