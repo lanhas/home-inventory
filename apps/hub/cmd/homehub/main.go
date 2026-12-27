@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -33,6 +34,9 @@ import (
 	"homeinventory/hub/internal/hub"
 )
 
+//go:embed VERSION.txt
+var version string
+
 type options struct {
 	data, listen, address            string
 	requireExisting, requireIdentity bool
@@ -51,7 +55,14 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: homehub init-db|check-db [-data DIR] | serve [-data DIR] [-listen :8443] [-require-existing] [-require-identity] | invite [-data DIR] -address https://HOST:8443")
+		return errors.New("usage: homehub version | init-db|check-db [-data DIR] | serve [-data DIR] [-listen :8443] [-require-existing] [-require-identity] | invite [-data DIR] -address https://HOST:8443")
+	}
+	if args[0] == "version" {
+		if len(args) != 1 {
+			return errors.New("usage: homehub version")
+		}
+		fmt.Println(strings.TrimSpace(version))
+		return nil
 	}
 	var o options
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
