@@ -1,8 +1,10 @@
 # 家有 · 家庭物品管理应用
 
-**家有 0.3.0**　｜　[下载桌面发行版](https://github.com/lanhas/home-inventory/releases/latest)　·　[应用内更新与发布步骤](docs/updates.md)
+**家有 0.4.0**　｜　[下载桌面发行版](https://github.com/lanhas/home-inventory/releases/latest)　·　[应用内更新与发布步骤](docs/updates.md)
 
-0.3.0 起，桌面发行版可以在应用内检查更新、查看新版说明、下载并重启安装。原有 0.2.0 需要手动换到这个版本一次。仓库保持私有，首次检查需在客户端内配置本仓库的只读授权。iPhone 仍待签名与分发。
+主应用用 TypeScript 和 React 编写，在 Mac、Windows 和 iPhone 工程中共用。页面和逻辑随安装包离线加载。SQLite、相机、系统凭据、局域网同步和安装更新仍由本机服务处理。[查看 0.4.0 代码结构和构建步骤](docs/typescript.md)。
+
+Windows 首次安装请完整解压 `jiayou-windows-x64.zip` 到独立的可写目录并运行 `home_inventory.exe`。Mac 使用 `jiayou-macos-arm64.zip`。已有 0.3.0 的桌面端可点「检查更新」。原家庭主机和数据库无需调整。iPhone 仍待签名与分发。
 
 **库存与搭配**　[核对 Mac 与 Windows 同步、使用衣橱搭配](docs/phase-2.md)　·　[Windows 只读统计脚本](scripts/check_sync.py)
 
@@ -10,13 +12,13 @@
 
 **在 Windows 上接手**　从 [建库和验收说明](docs/windows-handoff.md) 开始。Git 提供源码与 Windows x64 主机包，真实家庭数据只存在本机。运行时主库由 `homehub` 初始化，不要导入设计草案 `docs/schema.sql`。
 
-[开发版运行与验收](docs/phase-1.md)　·　[Windows x64 家庭主机包](dist/homehub-windows-x64.zip)　·　[Flutter 客户端源码](apps/client)　·　[Go 主机源码](apps/hub)
+[开发版运行与验收](docs/phase-1.md)　·　[Windows x64 家庭主机包](dist/homehub-windows-x64.zip)　·　[TypeScript + React 主应用](apps/web)　·　[本机服务与原生工程](apps/client)　·　[Go 主机源码](apps/hub)
 
 当前支持带图新增、离线保存、配对、自动补传和多设备查阅。「家庭主机」可逐条核对物品和原图。「我的搭配」可从单品开始选衣、保存和编辑。搭配仅保存在本机，单品继续同步。正式应用从空库启动，首页支持本地查找。以下保留设计阶段的样机与完整产品规划，功能进度以开发版验收文档为准。
 
 回家找围巾时，打开应用就能问「我的围巾放哪了？」。想看看自己有哪些衣服时，直接进衣橱翻照片。买完东西顺手拍一张，哪怕家里的台式机正关着，也能先记下来。
 
-[打开交互原型](家有.html)　·　[技术选型与代码结构](docs/architecture.md)　·　[数据库设计草案](docs/schema.sql)
+[打开交互原型](prototype/index.html)　·　[技术选型与代码结构](docs/architecture.md)　·　[数据库设计草案](docs/schema.sql)
 
 ![桌面端以问答为主，常用分类在左侧，最近新增在下方](docs/home.png)
 
@@ -31,7 +33,7 @@
 
 右上角手机图标可以切换窄屏预览。手机布局里，底栏中间是「新增」，顶部同步状态可点，「更多」里有全部分类、存放位置和模型设置。
 
-> **仅限上面的设计样机。** 浏览器打开单文件即可，内置 16 条虚构记录和一套搭配，刷新会重置。问答使用示例匹配规则，主机关机与补传为模拟过程。下文描述完整产品设计。
+> **仅限上面的设计样机。** 浏览器可直接打开 `prototype/index.html`，也可运行 `node prototype/build.mjs` 生成独立的 `家有.html`，内置 16 条虚构记录和一套搭配，刷新会重置。问答使用示例匹配规则，主机关机与补传为模拟过程。下文描述完整产品设计。
 
 ## 1. 每天会用到的入口
 

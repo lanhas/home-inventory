@@ -1,5 +1,7 @@
 # 家有 · Mac 原生客户端
 
+0.4.0 开始，先安装 Node.js 22.19，并在仓库根目录执行 `npm --prefix apps/web ci`。独立构建脚本会编译 TypeScript 主应用，加载到系统 WKWebView。原有系统插件继续处理本机数据。
+
 0.3.0 开始，独立发行包使用 Sparkle 2。首次构建需要下载固定版本的 Sparkle 发行档案，脚本会核对 SHA-256。CLT 构建会额外配置 Sparkle 的沙盒安装服务和仅在本机短暂使用的通信权限。详见[更新与发布](updates.md)。
 
 2026-12-27 基于 Windows 主机部署提交 `aa2c53a` 联调。Mac 可通过家庭网络访问 Windows，已验证 Mac 的原生窗口和独立家庭的数据流程。0.2.0 增加[正式家庭的同步核对和本机搭配](phase-2.md)。

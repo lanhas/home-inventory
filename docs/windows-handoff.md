@@ -1,6 +1,8 @@
 # 家有 · Windows 家庭服务器部署与交接
 
-**0.3.0 起安装桌面应用**　请使用[正式发行包](https://github.com/lanhas/home-inventory/releases/latest)中的 `jiayou-windows-x64.zip`。解压到独立的用户可写目录，运行 `home_inventory.exe`。后续直接使用「检查更新」。开发目录里的裸 Flutter 可执行文件不含安装器。详情见[更新与发布](updates.md)。
+**0.4.0 首次安装**　直接安装此版本即可，电脑需具备 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。无需自行编译。仅开发人员需安装 Node.js 22.19 并预先执行 `npm --prefix apps/web ci`。
+
+**安装桌面应用**　请使用[正式发行包](https://github.com/lanhas/home-inventory/releases/latest)中的 `jiayou-windows-x64.zip`。解压到独立的用户可写目录，运行 `home_inventory.exe`。后续直接使用「检查更新」。开发目录里的裸 Flutter 可执行文件不含安装器。详情见[更新与发布](updates.md)。
 
 **已有家庭更新到客户端 0.2.0**　按[两端核对步骤](phase-2.md)检查登记数和收件数，再验证客户端的照片和位置。本次主机和主库结构保持不变。
 

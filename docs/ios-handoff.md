@@ -1,5 +1,7 @@
 # 家有 · iPhone 构建与真机验收
 
+0.4.0 共用 TypeScript 界面。构建前先在仓库根目录执行 `node --experimental-strip-types scripts/verify.ts --build-web`。当前未发布 iOS 包。
+
 ## 当前状态
 
 2026-12-27 在本机检查了 `aa2c53a` 对应的 iOS 工程和已解析的 Flutter 插件。Runner 的 Debug、Profile、Release 配置都选择 iOS 15.0。三项权限说明与 Keychain 配置存在。当前 Mac 只装有命令行工具，`xcrun` 找不到 `xcodebuild` 和 `iphoneos` SDK，预检结果为 **BLOCKED**。尚未编译 iPhone App、签名、安装、拍照或用 iPhone 连接家庭主机。

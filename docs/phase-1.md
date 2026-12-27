@@ -2,11 +2,13 @@
 
 [回到产品方案](../README.md)　·　[Windows 主机安装](../packaging/windows/README.md)　·　[已实现的协议](../contracts/sync-v1.md)
 
+本文记录早期开发版。0.4.0 起开发和运行请先阅读 [TypeScript 说明](typescript.md)。
+
 ## 本阶段可以做什么
 
 客户端用空库启动。手机可以拍照或选图，桌面用系统文件选择器。每条记录支持一张封面、名称、分类、子类、位置、标签和购买日期。保存不依赖网络。应用退出再打开，未配对或离线记录仍可查询。配对后，同一家庭的设备会同步彼此的新增记录。主机与客户端各自在本机磁盘使用 SQLite。
 
-**适用范围**　这是一版验证录入、离线和补传的开发版本。请先用几张测试照片试用。此版只支持新增和查阅，尚未提供修改、删除、撤销设备、自动备份、批次扣减、搭配、可配置模型或图片识别。首页提供本机关键词、标签、位置和部分问句匹配。评审原型保留在 [家有.html](../家有.html)，其中模拟的功能不等于正式版已交付。
+**适用范围**　这是一版验证录入、离线和补传的开发版本。请先用几张测试照片试用。此版只支持新增和查阅，尚未提供修改、删除、撤销设备、自动备份、批次扣减、搭配、可配置模型或图片识别。首页提供本机关键词、标签、位置和部分问句匹配。评审原型保留在 [prototype/index.html](../prototype/index.html)，其中模拟的功能不等于正式版已交付。
 
 ## 先跑起来
 
@@ -55,7 +57,7 @@ flutter run -d macos
 
 | 目录 | 用途 |
 | --- | --- |
-| [apps/client/lib/ui](../apps/client/lib/ui) | 真实 Flutter 首页、列表、位置、详情、新增、家庭主机面板 |
+| [旧版 Flutter 界面](https://github.com/lanhas/home-inventory/tree/v0.3.0/apps/client/lib/ui) | 真实 Flutter 首页、列表、位置、详情、新增、家庭主机面板 |
 | [controller.dart](../apps/client/lib/controller.dart) | 应用启动、凭证保存、iOS 生命周期、HEIC 兼容处理 |
 | [store.dart](../apps/client/lib/data/store.dart) | 客户端建表、事务、文件和待传队列 |
 | [sync.dart](../apps/client/lib/sync.dart) 与 [sync_loop.dart](../apps/client/lib/sync_loop.dart) | 证书指纹、上传回执、分页下载和自动重试 |

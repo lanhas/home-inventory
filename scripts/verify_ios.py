@@ -120,6 +120,8 @@ def main():
             print(f"PASS {label}: {result.stdout.strip().splitlines()[0]}")
 
     if args.build and not missing:
+        subprocess.run(["node", "--experimental-strip-types", "scripts/verify.ts", "--build-web"],
+                       cwd=CLIENT.parents[1], check=True)
         subprocess.run([flutter, "pub", "get", "--enforce-lockfile"], cwd=CLIENT, check=True)
     try:
         check_plugins(target)

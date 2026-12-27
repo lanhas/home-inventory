@@ -1,8 +1,8 @@
 # 家有 · 技术设计与工程结构
 
-[产品设计与体验路径](../README.md)　·　[交互原型](../家有.html)　·　[SQLite 表结构](schema.sql)
+[产品设计与体验路径](../README.md)　·　[交互原型](../prototype/index.html)　·　[SQLite 表结构](schema.sql)
 
-**建议采用一套 Flutter 客户端、一个 Go 家庭服务、每台设备一份 SQLite 数据。** 家里的 Windows 台式机是共享数据的权威来源。手机和电脑从自己的数据库读取，编辑也先写本机。只要主机仍在运行，同一局域网的新数据就可以汇合。主机关机时各端仍能用本机已有的数据。
+**当前架构为 TypeScript + React 主应用、原生宿主、Go 家庭服务和每台设备独立的 SQLite。** 0.4.0 的实际工程结构见[客户端开发说明](typescript.md)。 家里的 Windows 台式机是共享数据的权威来源。手机和电脑从自己的数据库读取，编辑也先写本机。只要主机仍在运行，同一局域网的新数据就可以汇合。主机关机时各端仍能用本机已有的数据。
 
 这是完整设计蓝图。首阶段的运行说明、已实现范围及差别见 [开发版验收文档](phase-1.md)，实际通信以 [v1 协议](../contracts/sync-v1.md) 为准。
 
@@ -10,23 +10,23 @@
 
 | 部分 | 首选 | 取舍 |
 | --- | --- | --- |
-| 客户端 | Dart + Flutter，Riverpod 管状态，go_router 管路由 | iOS、macOS、Windows 共用物品表单、数据层、同步与问答。桌面用侧栏，手机用底栏。相机、权限、文件选择、系统凭证按平台适配。[Flutter 官方平台表](https://docs.flutter.dev/reference/supported-platforms) |
-| 端侧数据库 | SQLite + Drift NativeDatabase | 类型化查询、事务和数据变更订阅。UI 与 AI 调用相同的本地查询。大批导入、缩略图和查询移到后台执行单元。[Drift 平台说明](https://drift.simonbinder.eu/platforms/) |
+| 客户端 | TypeScript + React，WKWebView / WebView2 加载本地包，Flutter 提供本机服务 | iOS、macOS、Windows 共用物品表单、数据层、同步与问答。桌面用侧栏，手机用底栏。相机、权限、文件选择、系统凭证按平台适配。[Flutter 官方平台表](https://docs.flutter.dev/reference/supported-platforms) |
+| 端侧数据库 | SQLite + sqlite3 | 类型化查询、事务和数据变更订阅。UI 与 AI 调用相同的本地查询。大批导入、缩略图和查询移到后台执行单元。[Drift 平台说明](https://drift.simonbinder.eu/platforms/) |
 | 常驻主机 | Go，标准库 net/http、database/sql，SQLite 驱动候选 modernc.org/sqlite | 独立 Windows Service，设为开机启动。安装程序和管理界面分离，关闭窗口后同步仍可用。保留控制台模式便于开发和测试。[Go 服务管理](https://pkg.go.dev/golang.org/x/sys/windows/svc/mgr) · [Go SQLite 驱动](https://pkg.go.dev/modernc.org/sqlite) |
 | 家庭主库 | 本机磁盘上的 SQLite，启用外键、WAL、短写事务 | 按单家庭、少量设备、低写入并发设计。读写分离，写入串行，先用真实家庭规模压测。频繁写入排队或需要多主机服务时再评估 PostgreSQL。[SQLite WAL](https://www.sqlite.org/wal.html) |
 | 图片 | 受管理的原图文件与可重建缩略图 | 库中只保留用途、内容摘要、大小和类型。避免把图片编码到 JSON 或随每次拉取重复传输 |
 | 通信 | 局域网 HTTPS、JSON、OpenAPI 3.1 契约，图片用二进制 | Bonjour/mDNS 用于发现，可扫码或手填主机地址。同步以操作和有序变更日志为准，首版用轻量轮询 |
-| AI | Dart 端只读工具调用，优先支持 OpenAI 兼容接口 | 用户可配置模型和服务地址。精确事实查本机 SQLite，暂不引入向量库、额外 Python 推理服务或常驻代理进程 |
+| AI | 规划在 TypeScript 侧进行只读工具调用，优先支持 OpenAI 兼容接口 | 用户可配置模型和服务地址。精确事实查本机 SQLite，暂不引入向量库、额外 Python 推理服务或常驻代理进程 |
 
 家庭服务负责协调写入，多端各自只打开自己的数据库。**不通过 SMB 共享目录让几台机器同时打开一个 SQLite 文件。** SQLite 官方说明了网络文件锁与同步语义的限制，详见 [SQLite 跨网络使用建议](https://www.sqlite.org/useovernet.html)。
 
-选择 Flutter 的主要代价是要维护少量原生平台适配和两套构建环境。全 Web 可以更快分发原型，iPhone 上的本地文件管理、相机和离线队列仍要真机验证。本方案优先把这些长期使用环节交给安装型客户端。Go 只负责主机协议、校验、文件与备份，界面和模型设置全部留在 Dart 端。
+界面和库存领域逻辑用 TypeScript 编写。本机服务沿用 Flutter/Dart 的存储、网络和系统插件，Windows 家庭主机继续用 Go。
 
 ## 二、设备关系和第一次安装
 
 ```text
  iPhone                  Mac                    Windows 客户端
- Flutter / 本地 SQLite   Flutter / 本地 SQLite   Flutter / 本地 SQLite
+ React / 本地 SQLite   React / 本地 SQLite   React / 本地 SQLite
  持久照片 / 待传队列      缩略图 / 待传队列         缩略图 / 待传队列
     │                       │                        │
     └────────────────── 局域网 HTTPS ─────────────────┘
@@ -135,7 +135,7 @@
 
 ## 五、首页的 AI 如何工作
 
-把需求中的「简单 React」按 **ReAct 式只读工具调用**理解。模型负责选择要查什么，客户端执行受限查询并返回证据，再由模型组织语言。界面用 Flutter 实现。只查库存时，一轮工具调用通常足够。首版建议最多 3 轮，超时或不支持工具时回到本地检索。接口适配参考 [OpenAI 工具调用流程](https://platform.openai.com/docs/guides/function-calling)。
+把需求中的「简单 React」按 **ReAct 式只读工具调用**理解。模型负责选择要查什么，客户端执行受限查询并返回证据，再由模型组织语言。界面用 React 实现。只查库存时，一轮工具调用通常足够。首版建议最多 3 轮，超时或不支持工具时回到本地检索。接口适配参考 [OpenAI 工具调用流程](https://platform.openai.com/docs/guides/function-calling)。
 
 ```text
 「我的蓝色衬衫在哪？」
@@ -189,41 +189,20 @@ E:\HomeInventoryBackup\       建议位于另一块物理磁盘
 
 ## 七、正式代码怎么组织
 
-建议单仓库管理，共享接口契约、样例和验收用例。以下是长期目标结构，第一阶段先按主机、客户端和契约三个目录组织。
+[0.4.0 开发说明](typescript.md)介绍 TypeScript 入口、与原生服务的接口、离线构建和旧版升级验证。
 
 ```text
 home-inventory/
 ├── apps/
-│   ├── client/                         Flutter 三端应用
-│   │   ├── lib/
-│   │   │   ├── app/                    启动、路由、依赖注入、主题
-│   │   │   ├── features/
-│   │   │   │   ├── assistant/          首页对话、引用、模型设置
-│   │   │   │   ├── inventory/          列表、详情、拍照与新增
-│   │   │   │   ├── catalog/            分类、标签、位置与成员
-│   │   │   │   ├── wardrobe/           衣橱、搭配编辑器
-│   │   │   │   ├── stock/              食品批次、消耗、补货
-│   │   │   │   └── household/          配对、同步状态与冲突
-│   │   │   ├── domain/                 物品、搭配、库存规则、查询接口
-│   │   │   ├── data/                   Drift 表、迁移、本地查询、仓储
-│   │   │   ├── sync/                   待传、重试、上传、游标与快照
-│   │   │   ├── ai/                     模型适配、只读工具、规则查询
-│   │   │   └── platform/               相册、发现、凭证与生命周期
-│   │   ├── ios/  macos/  windows/      平台工程和授权声明
-│   │   └── test/  integration_test/
-│   └── hub/                            Go 主机程序
-│       ├── cmd/homehub/                Windows 服务及前台调试入口
-│       ├── internal/
-│       │   ├── api/  pairing/          HTTPS、身份校验、配对
-│       │   ├── inventory/  sync/       主机校验、幂等、冲突、增量
-│       │   ├── store/  media/          SQLite 事务和文件管理
-│       │   └── backup/  service/       备份恢复、Windows 服务生命周期
-│       └── migrations/                 主库版本升级
-├── contracts/                          OpenAPI、操作结构、错误码和兼容样例
-├── resources/                          默认分类、表单模板、单位和别名
-├── tests/                              跨端契约、断网、重试、恢复测试
-├── packaging/                          Windows 安装包、macOS 和 iOS 构建
-└── docs/                               产品、架构和数据库设计
+│   ├── web/src/            TypeScript 和 React 应用、问答和库存规则
+│   ├── client/             本机 SQLite、配对、补传及 Apple、Windows 宿主
+│   ├── updater/            Windows 安装与回滚
+│   └── hub/                局域网家庭服务器
+├── scripts/                构建、测试、签名、发布和联调
+├── contracts/              主机同步协议
+├── packaging/              Windows 服务安装与独立 Mac 应用入口
+├── prototype/              初版演示源码和示例素材
+└── docs/                   产品设计、数据库草案和交接说明
 ```
 
 业务页面只调用领域接口，所有写入在同一条本地事务路径排队。AI 工具只能依赖只读查询接口。主机始终重新校验请求，数据库升级前生成备份。客户端与服务独立升级，协议版本不兼容时保留本机队列并提示升级。
@@ -245,4 +224,4 @@ home-inventory/
 
 **已验证范围。** 浏览器原型使用本地示例数据进行页面级测试。建表草案已用 SQLite 内存数据库验证。上述正式版验收用例仍需在真实三端、家庭路由器与 Windows 服务上执行。
 
-原型源码在 [prototype](../prototype) 目录。可直接打开 [单文件评审稿](../家有.html)，修改样机后用 `node prototype/build.mjs` 重新打包。样机使用 HTML、CSS 和原生 JavaScript，正式客户端选型为 Dart 与 Flutter。
+原型源码在 [prototype](../prototype) 目录。可直接打开 [交互评审稿](../prototype/index.html)，修改样机后用 `node prototype/build.mjs` 重新打包。样机使用 HTML、CSS 和原生 JavaScript，正式应用入口位于 [apps/web/src/main.tsx](../apps/web/src/main.tsx)。

@@ -5,8 +5,8 @@
 [在私有仓库下载最新版](https://github.com/lanhas/home-inventory/releases/latest)。0.3.0 是第一个带更新器的版本。使用 0.2.0 或更早版本时，请先保存当前输入、退出旧客户端，手动换到完整发行包一次。
 
 - **Apple Silicon Mac**　需要 macOS 14 或更高版本。解压 `jiayou-macos-arm64.zip`，将「家有.app」放在自己可写的应用目录。独立版采用本地临时签名，尚未使用 Developer ID 签名或公证。如果系统阻止运行，请先确认来源，不要关闭系统保护。
-- **Windows x64**　将 `jiayou-windows-x64.zip` 完整解压到空的个人应用目录，建议 `%LOCALAPPDATA%\Programs\Jiayou`。不要放入主机服务目录、项目源码目录或混有其他文件的文件夹。用 `home_inventory.exe` 启动，可以给它创建快捷方式。保留同目录的 `jiayou-update.exe`、`jiayou-install.json`、DLL、数据和许可文件。Windows 应用尚无 Authenticode 签名。
-- **iPhone**　0.3.0 未发布 iOS 安装包。已在源码中预留签名清单里的 TestFlight 或 App Store 入口，仍需要 iOS 签名构建及上架或邀请链接。iOS 由 Apple 分发渠道完成安装。
+- **Windows x64**　0.4.0 起需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。将 `jiayou-windows-x64.zip` 完整解压到空的个人应用目录，建议 `%LOCALAPPDATA%\Programs\Jiayou`。不要放入主机服务目录、项目源码目录或混有其他文件的文件夹。用 `home_inventory.exe` 启动，可以给它创建快捷方式。保留同目录的 `jiayou-update.exe`、`jiayou-install.json`、DLL、数据和许可文件。Windows 应用尚无 Authenticode 签名。
+- **iPhone**　0.4.0 未发布 iOS 安装包。已在源码中预留签名清单里的 TestFlight 或 App Store 入口，仍需要 iOS 签名构建及上架或邀请链接。iOS 由 Apple 分发渠道完成安装。
 
 在桌面左下角点「检查更新」，Mac 也可以从菜单栏「家有 → 检查更新…」进入。窄屏的更新按钮位于顶部同步状态旁。首次检查时执行以下操作。
 
@@ -20,12 +20,12 @@
 
 发行包包含完整桌面应用，安装过程由客户端处理。家庭主机服务独立维护。请使用同一台签名 Mac 和仓库根目录执行以下步骤。
 
-1. 同时递增 `apps/client/pubspec.yaml` 的版本和构建号，例如 `0.3.1+4`。创建 `release/v0.3.1.md`，内容为展示给用户的新版说明，最多 4000 个 UTF-16 单元。用 `python3 -B scripts/release_client.py config` 同步客户端配置。提交并推送 main。
+1. 使用 Node.js 22.19 和 [TypeScript 构建工具](typescript.md)。同时递增 `apps/client/pubspec.yaml` 的版本和构建号，例如 `0.4.1+5`。创建 `release/v0.4.1.md`，内容为展示给用户的新版说明，最多 4000 个 UTF-16 单元。用 `node --experimental-strip-types scripts/release_client.ts config` 同步客户端配置。提交并推送 main。
 2. 使用匹配版本的 Go、Flutter、Python 3、GitHub CLI 和 Apple CLT。以下命令先在 Windows 运行器生成独立客户端包，同时在本地检查客户端、构建 Mac 包并验证真正的安装交接。
 
 ```sh
 gh workflow run client-windows.yml --ref main
-python3 -B scripts/verify.py
+node --experimental-strip-types scripts/verify.ts
 python3 -B scripts/build_macos.py
 python3 -B scripts/build_macos.py --smoke
 python3 -B scripts/verify_mac_release.py
@@ -33,12 +33,12 @@ python3 -B scripts/sparkle_smoke.py
 gh run list --workflow client-windows.yml --limit 3
 ```
 
-3. 获取成功的 Windows 运行编号。务必确认分支和对应提交。`prepare` 不会对外发布。`publish` 会签名、上传至私有草稿、下载验证，再转为正式最新版并再次回读。执行 `publish` 前确认本次发布已获授权。需要 iOS 跳转时，仅在对应 iOS 构建已发布后为两个命令附加 `--ios-url` 和 Apple 官方链接。
+3. 获取成功的 Windows 运行编号。务必确认分支和对应提交。`prepare` 不会对外发布。`publish` 会签名、上传至私有草稿、下载验证，再转为正式最新版并再次回读。执行 `publish` 前确认本次发布已获授权。需要 iOS 跳转时，仅在对应 iOS 构建已发布后为prepare 和 publish 命令附加 `--ios-url` 和 Apple 官方链接。
 
 ```sh
-python3 -B scripts/release_client.py prepare --windows-run "$RUN_ID"
-python3 -B scripts/release_client.py publish --windows-run "$RUN_ID"
-python3 -B scripts/release_client.py verify
+node --experimental-strip-types scripts/release_client.ts prepare --windows-run "$RUN_ID"
+node --experimental-strip-types scripts/release_client.ts publish --windows-run "$RUN_ID"
+node --experimental-strip-types scripts/release_client.ts verify
 ```
 
 仓库工作流只读源码，安装包在签名 Mac 上完成签名。Windows 运行器不可用时，可在受信任的 Windows 机器按 `scripts/verify-windows.ps1` 构建同一提交，再运行 `python -B scripts/package_windows_client.py`。将生成的 `dist/jiayou-windows-x64.zip` 放到签名 Mac 的同一路径，核对版本和散列后省略 `--windows-run`。普通 Flutter 构建目录和标准 macOS Xcode 工程不包含完整安装器。

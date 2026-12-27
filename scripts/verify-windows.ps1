@@ -70,6 +70,8 @@ try {
         $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $scoped[$name], 'Process')
     }
+    node.exe --experimental-strip-types (Join-Path $repo 'scripts\verify.ts') --build-web
+    if ($LASTEXITCODE -ne 0) { throw 'TypeScript client build failed' }
     flutter.bat pub get --enforce-lockfile
     if ($LASTEXITCODE -ne 0) {
         if (-not (Test-Path -LiteralPath '.flutter-plugins-dependencies')) {

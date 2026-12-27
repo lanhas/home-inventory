@@ -79,6 +79,7 @@ def build(smoke: bool):
     flutter = shutil.which("flutter")
     if not flutter:
         raise SystemExit("Add the Flutter SDK bin directory to PATH")
+    run("node", "--experimental-strip-types", ROOT / "scripts/verify.ts", "--build-web")
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     work = ROOT / ".build" / ("macos-smoke" if smoke else "macos")
     work.mkdir(parents=True, exist_ok=True)
