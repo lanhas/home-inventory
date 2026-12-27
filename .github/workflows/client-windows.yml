@@ -25,7 +25,7 @@ jobs:
           "$flutter\bin" | Out-File -Encoding utf8 -Append $env:GITHUB_PATH
       - name: Test client updater
         working-directory: apps/updater
-        run: go test -count=1 ./...
+        run: go test -count=1 -v ./...
       - name: Build client
         working-directory: apps/client
         shell: pwsh
@@ -36,6 +36,20 @@ jobs:
           flutter build windows --release --no-pub
       - name: Package the app and update helper
         run: python -B scripts/package_windows_client.py
+      - name: Launch packaged client in a clean runner profile
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'Jiayou Desktop'
+          Expand-Archive -LiteralPath 'dist/jiayou-windows-x64.zip' -DestinationPath $folder
+          $p = Start-Process -FilePath (Join-Path $folder 'home_inventory.exe') -WorkingDirectory $folder -PassThru
+          try {
+            if ($p.WaitForExit(8000)) { throw "App quit during startup ($($p.ExitCode))" }
+            $p.Refresh()
+            if (!$p.MainWindowHandle -or !$p.Responding) { throw 'Desktop window did not open' }
+            Write-Output 'PASS release application window is responsive'
+          } finally {
+            if (!$p.HasExited) { $p.Kill() }
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jiayou-windows-x64
