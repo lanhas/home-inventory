@@ -10,6 +10,7 @@ export interface Snapshot {
   status: string;
   lastSync: string | null;
   platform: string;
+  personalInstall: boolean;
   version: string;
   build: number;
 }

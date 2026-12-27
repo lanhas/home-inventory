@@ -147,7 +147,9 @@ class UpdateSession {
       final offer = await checker.check();
       _ensureActive();
       if (offer == null) return null;
-      _release = offer;
+      // The personal iPhone channel only reports versions. Never retain an
+      // installable offer or download session after a version-only check.
+      if (offer.target != UpdateTarget.iosPersonal) _release = offer;
       return {
         'version': offer.version,
         'build': offer.build,

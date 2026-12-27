@@ -10,6 +10,11 @@ import 'release.dart';
 
 const updateChannel = MethodChannel('app.jiayou/updates');
 
+// TestFlight and App Store builds opt out with --dart-define=JIAYOU_IOS_PERSONAL=false.
+bool get personalIOSInstall =>
+    Platform.isIOS &&
+    const bool.fromEnvironment('JIAYOU_IOS_PERSONAL', defaultValue: true);
+
 /// Keep release credentials separate from the household pairing. No update
 /// method needs access to LocalHome, its database or its media directory.
 class UpdatePlatform {
@@ -20,6 +25,7 @@ class UpdatePlatform {
   UpdateTarget get target {
     if (Platform.isMacOS) return UpdateTarget.mac;
     if (Platform.isWindows) return UpdateTarget.windows;
+    if (personalIOSInstall) return UpdateTarget.iosPersonal;
     if (Platform.isIOS) return UpdateTarget.ios;
     throw const UpdateError('暂不支持本机平台。');
   }
@@ -65,6 +71,9 @@ class UpdatePlatform {
 
   Future<void> install(Release release, File? file) async {
     if (target != release.target) throw const UpdateError('更新包与设备平台不匹配。');
+    if (target == UpdateTarget.iosPersonal) {
+      throw const UpdateError('个人安装请在 Mac 上更新或续签。');
+    }
     if (target == UpdateTarget.ios) {
       await updateChannel.invokeMethod<void>(
         'openStore',

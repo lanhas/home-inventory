@@ -11,7 +11,8 @@ import 'github.dart';
 enum UpdateTarget {
   mac('jiayou-macos-arm64.zip'),
   windows('jiayou-windows-x64.zip'),
-  ios('');
+  ios(''),
+  iosPersonal('');
 
   const UpdateTarget(this.archive);
   final String archive;
@@ -102,6 +103,11 @@ class ReleaseChecker {
       if (build <= currentBuild) {
         throw const UpdateError('发布版本的构建号过旧，已停止安装。');
       }
+      // Personal installs use a Mac to rebuild and sign. Only the verified
+      // version and notes are relevant, even if an Apple link also exists.
+      if (target == UpdateTarget.iosPersonal) {
+        return Release(version: v, build: build, notes: notes, target: target);
+      }
       if (target == UpdateTarget.ios) {
         final link = data['ios_url'];
         if (link is! String || link.isEmpty) {
@@ -166,7 +172,7 @@ class ReleaseChecker {
     Directory session,
     void Function(int) onProgress,
   ) async {
-    if (target != release.target || target == UpdateTarget.ios) throw _broken;
+    if (target != release.target || target.archive.isEmpty) throw _broken;
     final file = File.fromUri(session.uri.resolve(target.archive));
     if (await file.exists()) throw const UpdateError('下载目录有重名文件，请重试。');
     await source.download(release.assetId, file, release.size, onProgress);

@@ -215,7 +215,34 @@ void main() {
     expect(source.downloads, [3, 3, 3]);
   });
 
-  test('iOS 只走 Apple 的 TestFlight 或 App Store，不下载桌面包', () async {
+  test('个人 iPhone 只检查签名版本，无需商店链接且不下载任何安装包', () async {
+    final client = checker(UpdateTarget.iosPersonal);
+    for (final link in [null, _testflight, _store]) {
+      await publish(ios: link);
+      final release = (await client.check())!;
+      expect(release.version, '0.10.0');
+      expect(release.build, 11);
+      expect(release.notes, '新版支持保存搭配');
+      expect(release.target, UpdateTarget.iosPersonal);
+      expect(release.storeLink, isNull);
+      expect(release.assetId, 0);
+      expect(release.size, 0);
+      await expectLater(
+        client.download(release, session, (_) {}),
+        _reject('发布信息'),
+      );
+    }
+    await publish(ios: null, version: '0.9.9', build: 10);
+    expect(await client.check(), isNull);
+    await publish(ios: null, build: 10);
+    await expectLater(client.check(), _reject('构建号'));
+    await publish(ios: null, assets: {});
+    source.files[1] = [...source.files[1]!, 32];
+    await expectLater(client.check(), _reject('签名验证失败'));
+    expect(source.downloads, isEmpty);
+  });
+
+  test('商店版 iOS 只走 Apple 的 TestFlight 或 App Store，不下载桌面包', () async {
     final client = checker(UpdateTarget.ios);
     for (final link in [_testflight, _store]) {
       await publish(ios: link, assets: {});

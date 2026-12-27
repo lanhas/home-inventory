@@ -8,8 +8,9 @@ export interface MountOptions {
   windows?: boolean;
   empty?: boolean;
   paired?: boolean;
+  personalInstall?: boolean;
   authorized?: boolean;
-  offer?: "available" | "current" | "testflight" | "failed";
+  offer?: "available" | "current" | "testflight" | "appstore" | "failed";
 }
 
 type Method = keyof Routes;
@@ -90,8 +91,11 @@ function initialState(options: MountOptions): Snapshot {
   return {
     version: "0.4.0",
     build: 4,
+    personalInstall: options.personalInstall ?? false,
     platform:
-      options.offer === "testflight"
+      options.personalInstall ||
+      options.offer === "testflight" ||
+      options.offer === "appstore"
         ? "ios"
         : options.windows
           ? "windows"
@@ -291,8 +295,13 @@ export async function mount(page: Page, options: MountOptions = {}) {
               version: "0.4.1",
               build: 5,
               notes: "改善物品查找与照片预览",
-              size: options.offer === "testflight" ? 0 : 12 * 1024 * 1024,
-              store: options.offer === "testflight" ? "TestFlight" : null,
+              size: state.platform === "ios" ? 0 : 12 * 1024 * 1024,
+              store:
+                options.offer === "testflight"
+                  ? "TestFlight"
+                  : options.offer === "appstore"
+                    ? "App Store"
+                    : null,
             };
             return available;
           case "download": {

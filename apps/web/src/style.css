@@ -687,6 +687,19 @@ footer .warning {
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+.personal-update ol {
+  margin: 10px 0 16px;
+  padding-left: 1.4em;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.personal-update li + li {
+  margin-top: 6px;
+}
+.personal-update li::marker {
+  color: var(--pine);
+  font-weight: 600;
+}
 progress {
   width: 100%;
   accent-color: var(--pine);

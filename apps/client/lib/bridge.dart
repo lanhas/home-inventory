@@ -62,6 +62,7 @@ class InventoryBridge {
         {'id': item.id, 'name': item.name, 'itemIds': item.itemIds},
     ],
     'platform': Platform.operatingSystem,
+    'personalInstall': personalIOSInstall,
     'version': appVersion,
     'build': appBuild,
     'paired': home.paired,

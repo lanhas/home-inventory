@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowDownToLine,
   CircleCheckBig,
+  Laptop,
   RefreshCw,
   RotateCw,
 } from "lucide-react";
@@ -9,6 +10,7 @@ import { problem, type AvailableUpdate } from "./bridge";
 import { bridge, Dialog, ErrorNotice, useHome } from "./common";
 
 type Stage =
+  | "personal"
   | "checking"
   | "access"
   | "current"
@@ -20,9 +22,29 @@ type Stage =
   | "cancelling";
 const mb = (bytes: number) => (bytes / 1048576).toFixed(1) + " MB";
 
+function PersonalInstructions() {
+  return (
+    <div className="personal-update">
+      <strong>通过 Mac 更新或续签</strong>
+      <ol>
+        <li>先同步物品和照片，确认都已上传。</li>
+        <li>解锁 iPhone，用数据线连接 Mac。</li>
+        <li>
+          双击「安装或更新家有.command」，检查正式版本并按提示覆盖安装。同一版本也可续签。
+        </li>
+      </ol>
+      <p className="warning">
+        <strong>请勿卸载</strong>，以免丢失未同步记录。免费个人签名 7
+        天到期，若已打不开，可直接连接 Mac 续签。
+      </p>
+    </div>
+  );
+}
+
 export function Updates({ close }: { close: () => void }) {
   const home = useHome();
-  const [stage, setStage] = useState<Stage>("checking");
+  const personal = home.platform === "ios" && home.personalInstall;
+  const [stage, setStage] = useState<Stage>(personal ? "personal" : "checking");
   const [saved, setSaved] = useState(false);
   const [token, setToken] = useState("");
   const [release, setRelease] = useState<AvailableUpdate | null>(null);
@@ -35,6 +57,7 @@ export function Updates({ close }: { close: () => void }) {
     stage === "installing" ||
     stage === "cancelling";
   const heading: Record<Stage, string> = {
+    personal: "更新与续签",
     checking: "正在检查更新…",
     access: "检查更新",
     current: "已是最新版本",
@@ -73,14 +96,18 @@ export function Updates({ close }: { close: () => void }) {
     }
   };
   useEffect(() => {
+    // The Mac handles personal updates. Only a separate user action may
+    // consult the iPhone's release credentials and check the signed manifest.
+    if (personal) return;
     const stop = bridge.watch((event) => {
       if (event.type === "progress") setReceived(event.received);
     });
     void check();
     return stop;
-  }, []);
+  }, [personal]);
   const cancel = async () => {
     if (closing.current || stage === "installing") return;
+    if (stage === "personal") return close();
     closing.current = true;
     setStage("cancelling");
     try {
@@ -93,7 +120,7 @@ export function Updates({ close }: { close: () => void }) {
     }
   };
   const download = async () => {
-    if (stage !== "available") return;
+    if (personal || stage !== "available") return;
     setReceived(0);
     setError("");
     setStage("downloading");
@@ -108,7 +135,7 @@ export function Updates({ close }: { close: () => void }) {
     }
   };
   const install = async () => {
-    if (!release || (!release.store && stage !== "ready")) return;
+    if (personal || !release || (!release.store && stage !== "ready")) return;
     if (home.busy) {
       setError("正在同步，请稍后再安装。");
       return;
@@ -127,13 +154,15 @@ export function Updates({ close }: { close: () => void }) {
     <Dialog title={heading[stage]} close={() => void cancel()} locked={busy}>
       <div className="stack">
         <div className="hint-panel row">
-          {stage === "ready" || stage === "current" ? (
+          {personal ? (
+            <Laptop size={26} />
+          ) : stage === "ready" || stage === "current" ? (
             <CircleCheckBig size={26} />
           ) : (
             <ArrowDownToLine size={26} />
           )}
           <div>
-            <b>家有</b>
+            <b>{personal ? "家有 · 个人安装" : "家有"}</b>
             <div className="subtle">
               当前版本 {home.version} · 构建 {home.build}
             </div>
@@ -145,6 +174,13 @@ export function Updates({ close }: { close: () => void }) {
             )}
           </div>
         </div>
+        {personal && !busy && stage !== "access" && <PersonalInstructions />}
+        {stage === "personal" && (
+          <button className="secondary" onClick={() => void check()}>
+            <RefreshCw size={16} />
+            在本机检查版本
+          </button>
+        )}
         {stage === "access" && (
           <form
             className="stack"
@@ -153,8 +189,10 @@ export function Updates({ close }: { close: () => void }) {
               void check(token.trim());
             }}
           >
-            <strong>连接私有发布库</strong>
+            <strong>{personal ? "在本机检查版本" : "连接私有发布库"}</strong>
             <span className="subtle">
+              {personal &&
+                "通过 Mac 更新或续签，无需在手机上授权。仅在本机查版本时需要以下令牌。"}
               首次使用请在 GitHub 创建仅限 lanhas/home-inventory
               的细粒度令牌，将 Contents 设为只读。授权只保存在本机系统凭据库中。
             </span>
@@ -178,6 +216,19 @@ export function Updates({ close }: { close: () => void }) {
                 onClick={() => void check("")}
               >
                 移除本机更新授权
+              </button>
+            )}
+            {personal && (
+              <button
+                type="button"
+                className="plain"
+                onClick={() => {
+                  setToken("");
+                  setRelease(null);
+                  setStage("personal");
+                }}
+              >
+                返回 Mac 更新说明
               </button>
             )}
           </form>
@@ -229,29 +280,31 @@ export function Updates({ close }: { close: () => void }) {
                 安装包校验通过。重启后会保留本机物品和待同步记录。
               </span>
             )}
-            <div className="between">
-              <button className="plain" onClick={() => void cancel()}>
-                稍后再说
-              </button>
-              {release.store ? (
-                <button className="primary" onClick={() => void install()}>
-                  前往 {release.store} 更新
+            {!personal && (
+              <div className="between">
+                <button className="plain" onClick={() => void cancel()}>
+                  稍后再说
                 </button>
-              ) : stage === "ready" ? (
-                <button className="primary" onClick={() => void install()}>
-                  <RotateCw size={17} />
-                  安装并重启
-                </button>
-              ) : (
-                <button className="primary" onClick={() => void download()}>
-                  <ArrowDownToLine size={17} />
-                  下载更新
-                </button>
-              )}
-            </div>
+                {release.store ? (
+                  <button className="primary" onClick={() => void install()}>
+                    前往 {release.store} 更新
+                  </button>
+                ) : stage === "ready" ? (
+                  <button className="primary" onClick={() => void install()}>
+                    <RotateCw size={17} />
+                    安装并重启
+                  </button>
+                ) : (
+                  <button className="primary" onClick={() => void download()}>
+                    <ArrowDownToLine size={17} />
+                    下载更新
+                  </button>
+                )}
+              </div>
+            )}
           </>
         )}
-        {!busy && stage !== "access" && (
+        {!busy && stage !== "personal" && stage !== "access" && (
           <button
             className="link"
             onClick={() => {

@@ -286,6 +286,26 @@ void main() {
     ]);
   });
 
+  test('个人 iPhone 查询后不保留安装能力，直接请求也不会跳商店或创建下载', () async {
+    platform.feed.offered = const Release(
+      version: '3.2.1',
+      build: 100,
+      notes: '改进拍照流程',
+      target: UpdateTarget.iosPersonal,
+    );
+    expect(await invoke('checkUpdate'), {
+      'version': '3.2.1',
+      'build': 100,
+      'notes': '改进拍照流程',
+      'size': 0,
+      'store': null,
+    });
+    await expectLater(invoke('download'), rejected('检查'));
+    await expectLater(invoke('install'), rejected('下载'));
+    expect(platform.folder, isNull);
+    expect(platform.installs, isEmpty);
+  });
+
   for (final (store, link) in [
     ('TestFlight', 'https://testflight.apple.com/join/Abcd1234'),
     ('App Store', 'https://apps.apple.com/cn/app/jiayou/id1234567890'),

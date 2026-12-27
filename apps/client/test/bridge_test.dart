@@ -132,6 +132,7 @@ void main() {
     expect(state['version'], appVersion);
     expect(state['build'], appBuild);
     expect(state['platform'], Platform.operatingSystem);
+    if (!Platform.isIOS) expect(state['personalInstall'], false);
     expect(await invoke('updateAccess'), true);
     await bridge.receive('{"type":"ready"}');
     expect(events.last, {'type': 'state', 'state': state});
