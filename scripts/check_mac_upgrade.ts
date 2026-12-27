@@ -1,17 +1,10 @@
-// macOS 14+, Apple Silicon. Run after preparing the signed v0.4.0 directory:
+// macOS 14+, Apple Silicon. Run after preparing the signed v0.4.0 and v0.5.0 directories:
 // node --experimental-strip-types scripts/check_mac_upgrade.ts
 // --local inspects the just-built ZIP before signing, without claiming that its
 // publisher was verified. Both modes only launch test-only, re-signed copies.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  createHash,
-  createPublicKey,
-  generateKeyPairSync,
-  randomBytes,
-  sign,
-  verify,
-} from "node:crypto";
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -23,16 +16,19 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import {
+  root,
+  product as releasedID,
+  releaseKey,
+  signedAsset,
+  upgradeOptions,
+  type Version,
+} from "./upgrade_releases.ts";
 
-const local = process.argv[2] === "--local";
-assert.equal(process.argv.length, local ? 3 : 2);
+const { from, to, baseline, local, dist } = upgradeOptions("mac");
 assert.equal(process.platform, "darwin");
 assert.equal(process.arch, "arm64");
-const root = fileURLToPath(new URL("../", import.meta.url));
-const baseline = "v0.3.0";
 const asset = "jiayou-macos-arm64.zip";
-const releasedID = "app.jiayou.homeInventory";
 const testID = releasedID + ".webupgradecheck";
 const nonce = randomBytes(12).toString("hex");
 const library = join(homedir(), "Library/Containers", testID, "Data/Library");
@@ -49,55 +45,19 @@ function run(binary: string, ...args: string[]) {
   }).trim();
 }
 const old = (name: string) => run("git", "show", baseline + ":" + name);
-const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const pair = generateKeyPairSync("ed25519");
 const publicKey = Buffer.from(
   pair.publicKey.export({ format: "jwk" }).x!,
   "base64url",
 ).toString("base64");
 
-function unpack(version: string, build: number) {
+function unpack(release: Version) {
+  const { version, build } = release;
   const target = join(work, version);
-  const folder = join(root, "dist", local && build === 4 ? "" : "v" + version);
-  const path = join(folder, asset);
-  const payload = readFileSync(path);
-  const key = old("release/public-key.txt");
-  if (build === 3 || !local) {
-    const verifier = createPublicKey({
-      key: {
-        kty: "OKP",
-        crv: "Ed25519",
-        x: Buffer.from(key, "base64").toString("base64url"),
-      },
-      format: "jwk",
-    });
-    const manifest = join(folder, "jiayou-update.json");
-    const bytes = readFileSync(manifest);
-    assert(
-      verify(
-        null,
-        bytes,
-        verifier,
-        Buffer.from(readFileSync(manifest + ".sig", "ascii").trim(), "base64"),
-      ),
-    );
-    const release = JSON.parse(bytes.toString("utf8"));
-    assert.equal(release.schema, 1);
-    assert.equal(release.app, releasedID);
-    assert.equal(release.version, version);
-    assert.equal(release.build, build);
-    const entry = release.assets[asset];
-    assert.equal(entry.size, payload.length);
-    assert.equal(entry.sha256, sha(payload));
-    assert(
-      verify(null, payload, verifier, Buffer.from(entry.signature, "base64")),
-    );
-    console.log(
-      "PASS original " +
-        version +
-        " manifest and ZIP verified by the 0.3.0 key",
-    );
-  }
+  const path =
+    local && release === to
+      ? join(dist, asset)
+      : signedAsset(dist, release, asset).archive;
   run("ditto", "-x", "-k", path, target);
   const app = join(target, "家有.app");
   run("codesign", "--verify", "--deep", "--strict", app);
@@ -106,9 +66,9 @@ function unpack(version: string, build: number) {
   assert.equal(field("CFBundleIdentifier"), releasedID);
   assert.equal(field("CFBundleVersion"), String(build));
   assert.equal(field("CFBundleShortVersionString"), version);
-  assert.equal(field("SUPublicEDKey"), key);
+  assert.equal(field("SUPublicEDKey"), releaseKey);
   assert.equal(field("CFBundleExecutable"), "home_inventory");
-  if (build === 4) {
+  if (build >= 4) {
     const html = join(
       app,
       "Contents/Frameworks/App.framework/Resources/flutter_assets/assets/jiayou.html",
@@ -168,7 +128,7 @@ MainActor.assumeIsolated {
 let update = UpdateInstaller()
 let fields: [String: Any] = [
     "archive": bundle.url(forResource:"Probe",withExtension:"zip")!.path,
-    "signature": bundle.infoDictionary!["TestSignature"]!, "version":"0.4.0", "build":4
+    "signature": bundle.infoDictionary!["TestSignature"]!, "version":"__VERSION__", "build":__BUILD__
 ]
 record("created")
 DispatchQueue.main.async {
@@ -324,16 +284,14 @@ function fixture() {
 }
 
 async function check() {
-  assert.equal(
-    run("git", "rev-parse", baseline + "^{commit}"),
-    "9deae67e8cdeb432944d42b7781cb4d2889cdda5",
-  );
+  assert.equal(run("git", "rev-parse", baseline + "^{commit}"), from.commit);
   assert(
     !existsSync(storage),
     "An old test inventory is present. Refusing to change it.",
   );
-  const newer = unpack("0.4.0", 4);
-  const older = unpack("0.3.0", 3);
+  assert.equal(old("release/public-key.txt"), releaseKey);
+  const newer = unpack(to);
+  const older = unpack(from);
   const xml = run(
     "python3",
     "-B",
@@ -365,7 +323,13 @@ async function check() {
   writeFileSync(join(older, "Contents/Resources/Fixture.sql"), fixture());
   const swift = join(work, "UpdateInstaller.swift");
   writeFileSync(swift, old("packaging/macos/UpdateInstaller.swift"));
-  const exe = compile(older, installer, swift);
+  const exe = compile(
+    older,
+    installer
+      .replace("__VERSION__", to.version)
+      .replace("__BUILD__", String(to.build)),
+    swift,
+  );
   run(exe);
   const deadline = Date.now() + 45_000;
   while (Date.now() < deadline) {
@@ -379,10 +343,19 @@ async function check() {
       );
       assert.equal(
         run("plutil", "-extract", "CFBundleVersion", "raw", info),
-        "4",
+        String(to.build),
+      );
+      assert.equal(
+        run("plutil", "-extract", "CFBundleShortVersionString", "raw", info),
+        to.version,
       );
       console.log(
-        "PASS isolated 0.3.0 Sparkle → 0.4.0 at original path, real AOT, TS ready, pending item and location",
+        "PASS isolated " +
+          from.version +
+          " Sparkle → " +
+          to.version +
+          (local ? " (unsigned local ZIP)" : " (verified release ZIP)") +
+          " at original path, real AOT, TS ready, pending item and location",
       );
       return;
     }

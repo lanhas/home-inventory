@@ -2,7 +2,8 @@
 // developer checkout. Downloads and authentication happen in a separate step.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { createHash, createPublicKey, verify } from "node:crypto";
+import { createHash } from "node:crypto";
+import { product, signedAsset, upgradeOptions } from "./upgrade_releases.ts";
 import { once } from "node:events";
 import {
   copyFileSync,
@@ -10,7 +11,6 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -30,86 +30,24 @@ assert(
 assert(env.RUNNER_TEMP && isAbsolute(env.RUNNER_TEMP));
 const temporary = env.RUNNER_TEMP;
 
-// Pin the public key embedded in v0.3.0 (9deae67), independently of current main.
-const trustedKey = createPublicKey({
-  format: "jwk",
-  key: {
-    kty: "OKP",
-    crv: "Ed25519",
-    x: Buffer.from(
-      "SQO0yxi9rtXbquMgiUKwfBKiFXyDYFmP3OB/nV4pbbg=",
-      "base64",
-    ).toString("base64url"),
-  },
-});
 const archiveName = "jiayou-windows-x64.zip";
 const app = "home_inventory.exe";
 const helper = "jiayou-update.exe";
 const marker = "jiayou-install.json";
-const product = "app.jiayou.homeInventory";
+const { from, to } = upgradeOptions("handoff");
 
 function digest(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function release(version: "0.3.0" | "0.4.0", build: 3 | 4) {
-  const directory = join(temporary, "v" + version);
-  const archive = join(directory, archiveName);
-  const manifest = join(directory, "jiayou-update.json");
-  const body = readFileSync(manifest);
-  const signature = Buffer.from(
-    readFileSync(manifest + ".sig", "ascii").trim(),
-    "base64",
-  );
-  assert(
-    verify(null, body, trustedKey, signature),
-    "Invalid manifest signature for " + version,
-  );
-  const data = JSON.parse(body.toString("utf8"));
-  assert.equal(data.schema, 1);
-  assert.equal(data.app, product);
-  assert.equal(data.version, version);
-  assert.equal(data.build, build);
-  const asset = data.assets[archiveName];
-  assert(asset.size > 0 && asset.size <= 512 * 1024 * 1024);
-  assert.equal(statSync(archive).size, asset.size);
-  const file = readFileSync(archive);
-  const sha256 = digest(file);
-  assert.equal(sha256, asset.sha256);
-  assert(
-    verify(null, file, trustedKey, Buffer.from(asset.signature, "base64")),
-    "Invalid archive signature",
-  );
-  if (version === "0.3.0") {
-    assert.equal(
-      sha256,
-      "0cfc8eee8b99aa1c80e657025d82be097dd0eabf025458d390ac0ad78cfc0594",
-    );
-  }
-  console.log(
-    "PASS signed manifest and archive",
-    version,
-    "build",
-    build,
-    "SHA-256",
-    sha256,
-  );
-  return {
-    version,
-    build,
-    archive,
-    sha256,
-    signature: String(asset.signature),
-  };
-}
-
 // Authenticate both complete archives before unpacking or starting any PE.
-const old = release("0.3.0", 3);
-const next = release("0.4.0", 4);
+const old = signedAsset(temporary, from, archiveName);
+const next = signedAsset(temporary, to, archiveName);
 const work = mkdtempSync(join(temporary, "jiayou-handoff-"));
 const target = join(work, "Jiayou Desktop");
 const executable = join(target, app);
 const ready = join(work, "ready.txt");
+const oldReady = join(work, "old-ready.txt");
 const copiedHelper = join(work, helper);
 const expected = join(work, "expected");
 
@@ -133,7 +71,7 @@ function windows(command: string, extra: Record<string, string> = {}) {
   ).trim();
 }
 
-function installed(pkg: ReturnType<typeof release>, reference: string) {
+function installed(pkg: ReturnType<typeof signedAsset>, reference: string) {
   const contents = readFileSync(join(target, marker));
   assert(
     contents.equals(readFileSync(join(reference, marker))),
@@ -154,7 +92,7 @@ function installed(pkg: ReturnType<typeof release>, reference: string) {
   }
 }
 
-function responsiveWindow(pkg: ReturnType<typeof release>): number {
+function responsiveWindow(pkg: ReturnType<typeof signedAsset>): number {
   const response = windows(String.raw`
     $until = [DateTime]::UtcNow.AddSeconds(30)
     do {
@@ -203,6 +141,13 @@ async function waitExit(child: ChildProcess, seconds: number) {
   );
 }
 
+async function waitReady(file: string, version: string) {
+  const deadline = Date.now() + 60_000;
+  while (!existsSync(file) && Date.now() < deadline) await sleep(200);
+  assert(existsSync(file), "No TypeScript startup signal for " + version);
+  assert.equal(readFileSync(file, "utf8"), "ready");
+}
+
 let updater: ChildProcess | undefined;
 try {
   windows(
@@ -219,12 +164,19 @@ try {
   );
   installed(old, target);
 
-  const client = spawn(executable, [], { cwd: target, stdio: "ignore" });
+  const client = spawn(executable, [], {
+    cwd: target,
+    stdio: "ignore",
+    env: { ...env, JIAYOU_WEB_READY_FILE: oldReady },
+  });
   await once(client, "spawn");
   const previousPid = responsiveWindow(old);
   assert.equal(previousPid, client.pid);
 
-  // The 0.3 client copies its own helper out of the directory being replaced.
+  // 0.3 predates the WebView2 startup signal.
+  if (old.build >= 4) await waitReady(oldReady, old.version);
+
+  // The old client copies its own helper out of the directory being replaced.
   // Exercise that same executable and CLI, without passing a release token.
   copyFileSync(join(target, helper), copiedHelper);
   assert(!existsSync(ready));
@@ -269,13 +221,15 @@ try {
 
   // Only the helper receives the marker path. The new executable must have
   // been launched by it, and the TypeScript app must have loaded a snapshot.
-  const deadline = Date.now() + 60_000;
-  while (!existsSync(ready) && Date.now() < deadline) await sleep(200);
+  await waitReady(ready, next.version);
   const newPid = responsiveWindow(next);
   assert.notEqual(newPid, previousPid);
-  assert.equal(readFileSync(ready, "utf8"), "ready");
   console.log(
-    "PASS released Windows 0.3.0 helper installed 0.4.0, relaunched and received the TypeScript ready signal",
+    "PASS released Windows " +
+      old.version +
+      " helper installed " +
+      next.version +
+      ", relaunched and received the TypeScript ready signal",
   );
 } finally {
   if (updater && running(updater)) updater.kill();

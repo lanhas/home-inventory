@@ -1,7 +1,16 @@
-name: Windows 0.3.0 to 0.4.0 release handoff
+name: Windows published release handoff
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Published stable release to install
+        type: choice
+        required: true
+        default: v0.5.0
+        options:
+          - v0.5.0
+          - v0.4.0
 
 permissions:
   contents: read
@@ -9,6 +18,14 @@ permissions:
 jobs:
   handoff:
     if: github.repository == 'lanhas/home-inventory' && github.ref == 'refs/heads/main'
+    name: Windows ${{ matrix.baseline }} to ${{ inputs.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: ${{ fromJSON(inputs.target == 'v0.4.0' && '["v0.3.0"]' || '["v0.3.0","v0.4.0"]') }}
+    env:
+      FROM_TAG: ${{ matrix.baseline }}
+      TO_TAG: ${{ inputs.target }}
     runs-on: windows-2022
     timeout-minutes: 10
     steps:
@@ -24,7 +41,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          foreach ($tag in @('v0.3.0', 'v0.4.0')) {
+          if ($env:TO_TAG -cnotin @('v0.4.0', 'v0.5.0')) { throw 'Unexpected release tag' }
+          foreach ($tag in @($env:FROM_TAG, $env:TO_TAG)) {
             $metadata = gh release view $tag -R lanhas/home-inventory --json tagName,isDraft,isPrerelease
             if ($LASTEXITCODE) { throw "Cannot read $tag" }
             $release = $metadata | ConvertFrom-Json
@@ -39,4 +57,4 @@ jobs:
         shell: pwsh
         env:
           JIAYOU_RUNNER: ${{ runner.environment }}
-        run: node --experimental-strip-types scripts/check_windows_handoff.ts
+        run: node --experimental-strip-types scripts/check_windows_handoff.ts --from $env:FROM_TAG --to $env:TO_TAG
