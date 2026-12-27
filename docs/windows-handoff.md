@@ -48,3 +48,20 @@ Get-Item -LiteralPath $db | Select-Object FullName, Length, LastWriteTime
 - **局域网部署**　如需上线，按 [服务安装说明](../packaging/windows/README.md) 注册 Windows 服务。安装会更改系统服务和专用网络防火墙。服务首次启动会使用第 2 步的同一个目录、生成主机证书并保留已有记录。不要在服务运行时再用同一目录开第二个前台主机。真实跨设备验收步骤见 [第一阶段说明](phase-1.md)。
 
 交接结果记录提交号、Windows 版本、数据库路径及检查结果、测试输出、原生构建与启动结果。把实际失败或未执行的步骤单列。不要贴出邀请配对码、密钥或含家庭信息的原图。
+
+## 4. Windows 复验与验收记录
+
+从仓库根目录运行以下命令，构建 Windows Release 并执行 [自动验收](../scripts/verify.py)。已配置好工具链时可省略 `-ToolsRoot ..\tools`。
+
+```powershell
+.\scripts\verify-windows.ps1 -ToolsRoot ..\tools
+```
+
+便携工具目录 `tools` 与仓库同级，包含 `go`、`flutter`、`pub`、`gopath` 和 `gocache`。若编译安全存储插件时提示缺少 `atlstr.h`，可在 `tools\atl\Contents\VC\Tools\MSVC\<版本>\atlmfc` 放置匹配的 ATL 头文件和 x64 库。本次使用 NTFS 目录联接加载 Flutter 插件，未更改开发者模式。
+
+**2026-12-27 实测**　应用提交 `554a15a`，Windows 11 26H2 x64（26300.10251），Go 1.27.5，Flutter 3.50.4，Dart 3.14.4，Visual Studio Build Tools 2026 18.7.1，Windows SDK 10.0.26100.0。
+
+- **正式库**　第 2 步建库后，打包版与本机编译版均返回 `schema=1 quick_check=ok`。完整性和外键检查通过，测试前后主库 SHA-256 一致。
+- **自动验收**　12 项 Go 测试、`go vet`、21 项 Flutter 测试和静态分析通过。三个独立 SQLite 副本经本机 HTTPS 验证离线带图新增、强退重开、自动补传和丢失确认后的重传。主机仅有一条物品、一份媒体、一条回执和一条变更。
+- **另行桌面实测**　Debug 和 Release 构建成功，Release 首次启动显示空库。使用隔离的 Debug 数据目录选图保存围巾，重开后可查到位置、缩略图和待同步状态。配对上传后队列清空，重启客户端和测试主机后仍能沿用原有配对。
+- **未覆盖**　未注册 Windows 服务、开放防火墙端口或进行 iPhone、Mac 与 Windows 真机局域网联测。
